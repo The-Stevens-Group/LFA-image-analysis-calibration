@@ -1,0 +1,749 @@
+classdef LFIAApp < handle
+    % Simple MATLAB UI to run the LFIA pipeline.
+    %
+    % How to use:
+    % 1) Save this file as LFIAApp.m
+    % 2) In MATLAB, run: app = LFIAApp;
+    % 3) Click "Browse..." to select your data folder (e.g., data/raw_data/120nm_10_PtNC)
+    % 4) Click "Run Pipeline". The left pane shows the first loaded strip; the right
+    % pane shows the final GP fit plot.
+    %
+    % Notes:
+    % - This UI expects your pipeline helper functions (processLFIA, deskewStrips,
+    % computeBlankLatent, computeTestlineLatent, detectTestlineMasks,
+    % standardizeTestlineMask, GP_heteroscadiscity, not_so_tight) to be on the MATLAB path.
+    % If they are not, uncomment the addpath lines in onRun_ to point to your project.
+
+    properties (Access = private)
+        % UI components
+        UIFigure matlab.ui.Figure
+        Grid matlab.ui.container.GridLayout % main 3x3 grid
+        ControlPanel matlab.ui.container.Panel % spans row 1, cols 1-3
+        DataLabel matlab.ui.control.Label
+        DataField matlab.ui.control.EditField
+        BrowseButton matlab.ui.control.Button
+        RunButton matlab.ui.control.Button
+
+
+        % Header row (row 2): navigator hint + global status
+        NavHintLabel matlab.ui.control.Label % over navigator
+        StatusLabel matlab.ui.control.Label % over image/plot
+
+
+        % Row 3 content: navigator (col 1), image (col 2), plot (col 3)
+        FileList matlab.ui.control.ListBox
+        ImageAxes matlab.ui.control.UIAxes
+        PlotAxes matlab.ui.control.UIAxes
+
+        % Data
+        ImageFiles string = strings(0,1) % absolute paths
+        ImageDir string = "" % chosen directory
+
+
+        % Cached pipeline inputs/outputs
+        RawStrips
+        x
+        BBoxes double = []          % Mx4 [x y w h] for all strips
+        FileIDs cell = {}   
+
+        CurrentBB0 double = []     % mapped bboxes for the currently previewed file
+        CurrentIdxs double = []    % global indices for those boxes (into RawStrips/BBoxes)
+
+        % Interactivity helpers for strip clicking
+        RotatedStrips
+        StripMasks
+
+        StdTestlineMasks cell = {}   % Mx1 cell, each logical mask in STRIP coords
+        ScoreMaps        cell = {}   % Mx1 cell, each 2D double score map (same size as strip)
+        GhostFlags       logical = []% Mx1 logical vector: true => ghost strip
+
+
+        % Paths (initialized later)
+        projectRoot string
+        codePath string
+        fnPath string
+    end
+
+    % ---------- Public constructor ----------
+    methods
+        function self = LFIAApp()
+            % Add paths automatically
+            % Compute paths at runtime
+            self.projectRoot = fileparts(mfilename('fullpath'));
+            self.codePath    = fullfile(self.projectRoot, '');
+            self.fnPath      = fullfile(self.codePath, 'functions');
+
+            % Add paths automatically
+            addpath(self.projectRoot);
+            addpath(self.codePath);
+            addpath(self.fnPath);
+
+            % Build the UI and set an initial status message
+            self.buildUI_();
+        
+        end
+    end
+
+    methods (Access = private)
+        function buildUI_(self)
+            % --- Figure ---
+            self.UIFigure = uifigure('Name','LFIA Pipeline','Position',[60 60 1820 720]);
+            self.UIFigure.Color = [1 1 1];
+
+            % --- Main Grid ---
+            % 3 rows: controls (fixed) + headers (fixed) + content (flex)
+            % 3 columns: navigator (fixed 260 px), image (7x), plot (5x)
+            self.Grid = uigridlayout(self.UIFigure,[3 3]);
+            self.Grid.RowHeight = {80, 28, '1x'};
+            self.Grid.ColumnWidth = {260, '7x', '5x'};
+            self.Grid.Padding = [10 10 10 10];
+            self.Grid.RowSpacing = 8; self.Grid.ColumnSpacing = 10;
+
+            % --- Control Panel (row 1) ---
+            self.ControlPanel = uipanel(self.Grid,'Title','Controls');
+            self.ControlPanel.Layout.Row = 1; self.ControlPanel.Layout.Column = [1 3];
+            self.ControlPanel.FontWeight = 'bold';
+            self.ControlPanel.BackgroundColor = [1 1 1];
+
+            g = uigridlayout(self.ControlPanel,[1 4]);
+            g.RowHeight = {30};
+            g.ColumnWidth = {90, '1x', 120, 140};
+            g.Padding = [10 10 10 10]; g.RowSpacing = 8; g.ColumnSpacing = 8;
+
+
+            self.DataLabel = uilabel(g,'Text','Data folder:');
+            self.DataLabel.Layout.Row = 1; self.DataLabel.Layout.Column = 1;
+
+
+            self.DataField = uieditfield(g,'text');
+            self.DataField.Placeholder = 'e.g. C:/.../data/raw_data/120nm_10_PtNC';
+            self.DataField.Layout.Row = 1; self.DataField.Layout.Column = 2;
+
+
+            self.BrowseButton = uibutton(g,'Text','Browse...','ButtonPushedFcn',@(s,e) self.onBrowse_());
+            self.BrowseButton.Layout.Row = 1; self.BrowseButton.Layout.Column = 3;
+
+
+            self.RunButton = uibutton(g,'Text','Run Pipeline','ButtonPushedFcn',@(s,e) self.onRun_());
+            self.RunButton.Layout.Row = 1; self.RunButton.Layout.Column = 4;
+            self.RunButton.FontWeight = 'bold';
+
+
+            % --- Header row (row 2) ---
+            % Left header: hint above navigator
+            self.NavHintLabel = uilabel(self.Grid,'Text','Click a file in the following to preview');
+            self.NavHintLabel.Layout.Row = 2; self.NavHintLabel.Layout.Column = 1;
+            self.RunButton.FontWeight = 'bold';
+            self.NavHintLabel.HorizontalAlignment = 'left';
+
+
+            % Right header: status above image/plot spanning columns 2-3
+            self.StatusLabel = uilabel(self.Grid,'Text','Status: Ready.');
+            self.StatusLabel.Layout.Row = 2; self.StatusLabel.Layout.Column = 2;
+            self.StatusLabel.FontWeight = 'bold';
+            self.StatusLabel.HorizontalAlignment = 'center';
+            self.StatusLabel.FontColor = [0 0 0.5]; 
+
+
+            % --- Navigator (row 3, col 1) ---
+            self.FileList = uilistbox(self.Grid,'ValueChangedFcn',@(s,e) self.onSelectFile_());
+            self.FileList.Layout.Row = 3; self.FileList.Layout.Column = 1;
+            self.FileList.Multiselect = false;
+            self.FileList.Items = {};
+            self.FileList.FontName = 'Consolas';
+
+
+            % --- Image Axes (row 3, col 2) ---
+            self.ImageAxes = uiaxes(self.Grid);
+            self.ImageAxes.Layout.Row = 3; self.ImageAxes.Layout.Column = 2;
+            % title(self.ImageAxes,'Preview');
+            xlabel(self.ImageAxes,''); ylabel(self.ImageAxes,'');
+            self.ImageAxes.Box = 'on';
+            axis(self.ImageAxes,'image');
+            pbaspect(self.ImageAxes,[7 5 1]);
+
+            % enable click picking on the image
+            self.ImageAxes.PickableParts = 'all';
+            self.ImageAxes.ButtonDownFcn = @(s,e) self.onImageClick_(s,e);
+
+
+
+            % --- Plot Axes (row 3, col 3) ---
+            self.PlotAxes = uiaxes(self.Grid);
+            self.PlotAxes.Layout.Row = 3; self.PlotAxes.Layout.Column = 3;
+            title(self.PlotAxes,'Final fit / confidence');
+            xlabel(self.PlotAxes,'log10(x+1)'); ylabel(self.PlotAxes,'Intensity');
+            grid(self.PlotAxes,'on'); box(self.PlotAxes,'on');
+        end
+
+        function onBrowse_(self)
+            d = uigetdir(pwd,'Select LFIA data folder');
+            if isnumeric(d) && d == 0
+                self.bringToFront_();   % reclaim focus if user cancelled
+                return; % canceled
+            end
+
+            % clear previous stuff
+            self.clearAllState_()
+
+            self.ImageDir = string(d);
+            self.DataField.Value = char(self.ImageDir);
+            self.populateFileList_();
+
+            self.bringToFront_();
+        end
+
+        function populateFileList_(self)
+            if self.ImageDir == "" || ~isfolder(self.ImageDir)
+                self.FileList.Items = {};
+                self.ImageFiles = strings(0,1);
+                return;
+            end
+            
+            exts = ["*.png","*.jpg","*.jpeg","*.tif","*.tiff","*.bmp"];
+
+            S = [];  % collect dir() structs
+            for k = 1:numel(exts)
+                S = [S; dir(fullfile(self.ImageDir, exts(k)))];
+            end
+            % Sort by name, then build full paths
+            if isempty(S)
+                self.FileList.Items = {};
+                self.ImageFiles = strings(0,1);
+                self.setStatus_('No image files found.');
+                return;
+            end
+            [~,idx] = sort(lower({S.name})); S = S(idx);
+            self.ImageFiles = strings(numel(S),1);
+            for i = 1:numel(S)
+                self.ImageFiles(i) = string(fullfile(S(i).folder,S(i).name));
+            end
+            self.FileList.Items = cellstr(string({S.name}));
+            self.FileList.Value = self.FileList.Items{1};
+            self.onSelectFile_();
+        end
+            
+        function onRun_(self)
+            dataDir = strtrim(self.DataField.Value);
+            if isempty(dataDir) || ~isfolder(dataDir)
+                uialert(self.UIFigure,'Please select a valid data folder.','Folder not found');
+                return;
+            end
+
+            self.setBusy_('Loading strips...');disp("Loading strips...");
+            
+            try
+                [self.RawStrips, self.x, self.BBoxes, self.FileIDs] = processLFIA(dataDir);
+
+            catch ME
+                self.setReady_();
+                uialert(self.UIFigure, sprintf('Error in processLFIA: %s', ME.message), 'Pipeline error');
+                return;
+
+            end
+
+            if isempty(self.FileList.Items)
+                self.populateFileList_();
+            end
+
+            try
+                
+                self.setBusy_('Deskewing and masking strips...');disp("Deskewing and masking strips...");
+                maskThreshold = 30;
+                minArea       = 1000;
+                erosionRadius = 10;
+
+                [rotatedStrips, stripMasks] = deskewStrips(self.RawStrips, maskThreshold, minArea, erosionRadius);
+                    
+                self.RotatedStrips = rotatedStrips;
+                self.StripMasks   = stripMasks;
+
+                self.setBusy_('Computing blank latent (SVD)...');disp("Computing blank latent (SVD)...");
+                preBlurSigma = 2;
+                [blankLatent, blankMean] = computeBlankLatent(rotatedStrips, stripMasks, self.x, preBlurSigma, maskThreshold, minArea);
+            
+                self.setBusy_('Computing test-line latent (SVD)...');disp("Computing test-line latent (SVD)...");
+                [testlineLatent, brightMeanDefl] = computeTestlineLatent( ...
+                    rotatedStrips, stripMasks, self.x, ...
+                    blankLatent, blankMean, ...
+                    preBlurSigma, maskThreshold, minArea);
+
+                self.setBusy_('Detecting test-line masks...');disp("Detecting test-line masks...");
+                postBlurSigma = 2;
+                [scoreMaps, testlineMasks, peakColumns, profiles, baselines, diffs, priorBins, priorRel, ghostFlags] = ...
+                    detectTestlineMasks( rotatedStrips, stripMasks, self.x, ...
+                                         blankLatent, blankMean, ...
+                                         testlineLatent, brightMeanDefl, ...
+                                         postBlurSigma, maskThreshold, minArea);
+
+                self.setBusy_('Standardizing test-line masks...');disp("Standardizing test-line masks...");
+                [stdTestlineMasks, ~, ~] = standardizeTestlineMask( ...
+                    testlineMasks, scoreMaps, ghostFlags, self.x);
+
+                self.StdTestlineMasks = stdTestlineMasks;
+                self.ScoreMaps = scoreMaps;
+                self.GhostFlags = ghostFlags;
+
+                
+                % Compute intensities
+                N = numel(stdTestlineMasks); 
+                testInt = nan(N,1);
+                for i = 1:N
+                    M = stdTestlineMasks{i}; 
+                    S = scoreMaps{i};
+                    if ~isempty(M) && any(M(:))
+                        testInt(i) = mean( S(M) );
+                    end
+                end
+                
+
+                % GP fit
+                self.setBusy_('Fitting GP with heteroscedastic noise...');disp("Fitting GP with heteroscedastic noise...");
+
+                xx = linspace(min(log10(self.x+1)), max(log10(self.x+1)),1000)';
+                % Define kernel
+                kernel = @(xi,xj,theta) theta(2)^2 * exp(-0.5 * (xi - xj').^2 / theta(1)^2);
+
+                [y_hat, CI_95, theta_main_hat, theta_aux_hat, sigma_y2, sigma_y2_test_hat] = GP_heteroscadiscity(log10(self.x(~ghostFlags)+1), testInt(~ghostFlags), kernel, xx);
+
+                lower_bound = y_hat-CI_95;
+                upper_bound = y_hat+CI_95;
+                
+
+                % Plot
+                cla(self.PlotAxes);
+                hold(self.PlotAxes,'on');
+
+                plot(self.PlotAxes, log10(self.x+1), testInt, '.', 'MarkerSize', 12);
+                plot(self.PlotAxes, xx, y_hat, 'LineWidth', 1.5);
+
+                fill(self.PlotAxes, [xx; flipud(xx)], [lower_bound; flipud(upper_bound)], ...
+                    [0 0.4470 0.7410], 'FaceAlpha', 0.1, 'EdgeColor', 'none');
+
+                hold(self.PlotAxes,'off');
+                grid(self.PlotAxes,'on'); 
+                box(self.PlotAxes,'on'); 
+                axis(self.PlotAxes,'square');
+
+                title(self.PlotAxes,'GP fit with 95% CI'); 
+                xlabel(self.PlotAxes,'log_{10}(x+1)'); 
+                ylabel(self.PlotAxes,'Intensity');
+                try
+                    %not_so_tight('Y'); 
+                catch
+                end
+
+
+
+
+
+            end
+
+
+            self.onSelectFile_();
+            uiconfirm(self.UIFigure, 'Processing complete!', 'Done', ...
+                        'Options', {'OK'}, ...
+                        'DefaultOption', 'OK', ...
+                        'Icon', 'success');
+            self.setReady_('Status: Ready.');
+
+        end
+
+        function onSelectFile_(self)
+            % Display selected image in preview
+            if isempty(self.FileList.Items)
+                return;
+            end
+
+            selName = string(self.FileList.Value);
+            if selName == ""
+                return;
+            end
+
+            idx = find(selName == string(self.FileList.Items), 1, 'first');
+            if isempty(idx) || idx < 1 || idx > numel(self.ImageFiles)
+                return;
+            end
+
+            fpath = self.ImageFiles(idx);
+            try
+                I = self.safeReadImage_(fpath);
+                [H0, W0, ~] = size(I);
+                hImg = imagesc(self.ImageAxes, I);
+                
+                % Make the image clickable: enable mouse hit detection and trigger
+                % self.onImageClick_ when the user clicks anywhere on the image.
+                set(hImg,'HitTest','on','PickableParts','all','ButtonDownFcn',@(s,e) self.onImageClick_(s,e));
+                
+                axis(self.ImageAxes,'image');
+                pbaspect(self.ImageAxes,[7 5 1]);
+                colormap(self.ImageAxes, gray);
+                self.setStatus_(sprintf('Previewing: %s', selName));
+
+                % Determine if processLFIA rotated this file (grid sidecar + W0>H0)
+                [folder, base, ~] = fileparts(char(fpath));
+                isGrid   = (exist(fullfile(folder, [base '.xlsx']), 'file') == 2);
+                didCW90  = isGrid && (W0 > H0);        % matches processLFIA's imrotate(..., -90)
+                angleApplied = -90 * double(didCW90);  % -90 if rotated, else 0
+
+                % Overlay mapped bboxes that belong to this file
+                if ~isempty(self.BBoxes) && ~isempty(self.FileIDs)
+                    delete(findall(self.ImageAxes,'Type','rectangle'));
+                    hold(self.ImageAxes,'on');
+                    mask = strcmp(string(self.FileIDs), string(selName));
+                    if any(mask)
+                        BBrot = self.BBoxes(mask, :);                        % in rotated frame
+                        idxs  = find(mask);                                % global indices
+                        BB0   = self.mapBoxesFromRotatedToOriginal_(BBrot, H0, W0, angleApplied);
+                        for r = 1:size(BB0,1)
+                            rectangle(self.ImageAxes, 'Position', BB0(r,:), ...
+                                'EdgeColor','y','LineWidth',1.2, 'HitTest','off');
+                        end
+
+                        % cache for fast clicks
+                        self.CurrentBB0  = BB0;
+                        self.CurrentIdxs = idxs;
+                    end
+                    hold(self.ImageAxes,'off');
+
+
+                end
+
+
+
+
+            catch ME
+                self.setStatus_(sprintf('Preview failed: %s', ME.message));
+            end
+        end
+
+        function BB0 = mapBoxesFromRotatedToOriginal_(~, BBrot, H0, W0, angleApplied)
+        % Convert [x y w h] from the rotated detection frame back to the ORIGINAL image.
+        % H0 = original image height (rows), W0 = original image width (cols).
+            switch angleApplied
+                case 0
+                    BB0 = BBrot;
+
+                case -90   % detection ran on image rotated 90° CW (imrotate(..., -90))
+                    % Inverse point map: x0 = y_r,  y0 = H0 - x_r + 1
+                    xr = BBrot(:,1);  yr = BBrot(:,2);  wr = BBrot(:,3);  hr = BBrot(:,4);
+                    x0 = yr;
+                    y0 = H0 - (xr + wr) + 1;   % <-- use H0 (height), NOT W0
+                    w0 = hr;
+                    h0 = wr;
+                    BB0 = [x0 y0 w0 h0];
+
+                case 90    % detection ran on image rotated 90° CCW (imrotate(..., +90))
+                    % Inverse point map: x0 = W0 - y_r + 1,  y0 = x_r
+                    xr = BBrot(:,1);  yr = BBrot(:,2);  wr = BBrot(:,3);  hr = BBrot(:,4);
+                    x0 = W0 - (yr + hr) + 1;   % <-- use W0 (width)
+                    y0 = xr;
+                    w0 = hr;
+                    h0 = wr;
+                    BB0 = [x0 y0 w0 h0];
+
+                otherwise
+                    error('Unsupported angle %g. Handle 0, -90, or +90.', angleApplied);
+            end
+        end
+
+
+        function I = safeReadImage_(~, fpath)
+            % Read first frame if multi-page TIFF; otherwise imread
+            [~,~,ext] = fileparts(char(fpath));
+            ext = lower(ext);
+            switch ext
+                case {'.tif','.tiff'}
+                    t = Tiff(char(fpath),'r');
+                    I = t.read();
+                    t.close();
+                otherwise
+                    I = imread(char(fpath));
+            end
+        end
+
+        function onImageClick_(self, ~, ~)
+            try
+                % Fast-path guards
+                if isempty(self.RawStrips) || isempty(self.CurrentBB0) || isempty(self.CurrentIdxs)
+                    self.setStatus_('No strip boxes for the current preview.'); return;
+                end
+
+                % ensure the cache matches the currently highlighted file
+                selName = string(self.FileList.Value);
+                if selName == ""; self.setStatus_('No file selected.'); return; end
+
+                % click position in preview coords
+                cp = self.ImageAxes.CurrentPoint;  
+                cx = cp(1,1);  cy = cp(1,2);
+
+                % hit-test against cached boxes
+                BB0 = self.CurrentBB0;
+                inside = cx >= BB0(:,1) & cx <= (BB0(:,1)+BB0(:,3)) & ...
+                            cy >= BB0(:,2) & cy <= (BB0(:,2)+BB0(:,4));
+                hit = find(inside, 1, 'first');
+
+                if isempty(hit)
+                    self.setStatus_('Clicked outside all detected strips.'); return;
+                end
+
+                % Global strip index (matches RawStrips/BBoxes/FileIDs/etc.)
+                gidx = self.CurrentIdxs(hit);
+
+                % ---- Gather data for visualization ----
+                % ---- Extended from Carl's code: visualizeTestlineLocations.m
+                % 1) Strip image: prefer deskewed/rotated if available
+                Istrip = [];
+                if ~isempty(self.RotatedStrips) && numel(self.RotatedStrips) >= gidx && ~isempty(self.RotatedStrips{gidx})
+                    Istrip = self.RotatedStrips{gidx};
+                elseif numel(self.RawStrips) >= gidx && ~isempty(self.RawStrips{gidx})
+                    Istrip = self.RawStrips{gidx};
+                else
+                    self.setStatus_(sprintf('No image for strip %d.', gidx)); return;
+                end
+
+                % 2) Standardized test-line mask (fallback to StripMasks if no standardized one)
+                mask_i = [];
+                if isprop(self,'StdTestlineMasks') && ~isempty(self.StdTestlineMasks) ...
+                        && numel(self.StdTestlineMasks) >= gidx
+                    mask_i = self.StdTestlineMasks{gidx};
+                elseif ~isempty(self.StripMasks) && numel(self.StripMasks) >= gidx
+                    mask_i = self.StripMasks{gidx};
+                end
+
+                % 3) Score map ( fall back to mask as proxy if absent)
+                scoreMap = [];
+                if isprop(self,'ScoreMaps') && ~isempty(self.ScoreMaps) ...
+                        && numel(self.ScoreMaps) >= gidx && ~isempty(self.ScoreMaps{gidx})
+                    scoreMap = self.ScoreMaps{gidx};
+                elseif ~isempty(mask_i)
+                    scoreMap = double(mask_i);   % simple proxy visualization
+                else
+                    % Should be gray, but just in case
+                    if ndims(Istrip) == 3
+                        scoreMap = zeros(size(rgb2gray(Istrip)), 'double');
+                    else
+                        scoreMap = zeros(size(Istrip), 'double');
+                    end
+                end
+
+                % 4) Ghost flag (optional)
+                isGhost = false;
+                if isprop(self,'GhostFlags') && ~isempty(self.GhostFlags) && numel(self.GhostFlags) >= gidx
+                    isGhost = logical(self.GhostFlags(gidx));
+                end
+                
+                if isGhost
+                    rectColor = 'm';        % magenta
+                    titleSuffix = '  (GHOST)';
+                else
+                    rectColor = 'r';        % red
+                    titleSuffix = '';
+                end
+
+                        
+                % 5) Concentration label (optional)
+                concTxt = '';
+                if ~isempty(self.x) && numel(self.x) >= gidx && ~isempty(self.x(gidx))
+                    concTxt = sprintf('Conc = %.3g', self.x(gidx));
+                end
+
+                % 6) Compute bbox from mask in *strip coordinates*
+                bboxStrip = [];
+                hasMask = ~isempty(mask_i) && any(mask_i(:));
+                if hasMask
+                    [r,c] = find(mask_i);
+                    rowMin = min(r); 
+                    rowMax = max(r);
+                    colMin = min(c); 
+                    colMax = max(c);
+                    bboxStrip = [colMin, rowMin, colMax-colMin+1, rowMax-rowMin+1];  % [x y w h]
+                end
+
+                % ---- Build the figure with three stacked axes ----
+                f = uifigure('Name', sprintf('Strip details – %s', selName), ...
+                            'Position', [120 120 820 900]);
+
+                % Layout via uigridlayout for clean sizing
+                gl = uigridlayout(f,[3 1]);
+                gl.RowHeight = {300, 300, 200};
+                gl.ColumnWidth = {'1x'};
+
+                ax1 = uiaxes(gl); ax1.Layout.Row = 1; ax1.Layout.Column = 1;
+                ax2 = uiaxes(gl); ax2.Layout.Row = 2; ax2.Layout.Column = 1;
+                ax3 = uiaxes(gl); ax3.Layout.Row = 3; ax3.Layout.Column = 1;
+
+                % --- Subplot 1: deskewed RGB strip with bbox ---
+                imagesc(ax1, Istrip);
+                axis(ax1,'image'); colormap(ax1, gray);
+
+                if ~isempty(concTxt)
+                    ttl = concTxt; 
+                else
+                    ttl = 'Strip Unknown Concentration'; 
+                end
+                title(ax1, [ttl titleSuffix]);
+
+                if hasMask
+                    hold(ax1,'on');
+                    rectangle(ax1,'Position',bboxStrip,'EdgeColor',rectColor,'LineWidth',2);
+                    hold(ax1,'off');
+                end
+
+                % --- Subplot 2: score map with bbox ---
+                imagesc(ax2, scoreMap); axis(ax2,'image');
+                title(ax2, ['Smoothed Score Map' titleSuffix]);
+                if hasMask
+                    hold(ax2,'on');
+                    rectangle(ax2,'Position',bboxStrip,'EdgeColor',rectColor,'LineWidth',2);
+                    hold(ax2,'off');
+                end
+
+                % --- Subplot 3: mean-row profile with bbox x-span highlighted ---
+                % Ensure scoreMap is 2D double
+                S = double(scoreMap);
+                plot(ax3, 1:size(S,2), mean(S,1), 'LineWidth',1.2);
+                grid(ax3,'on'); 
+                xlabel(ax3,'Column Index'); 
+                ylabel(ax3,'Score Value');
+                title(ax3, ['Mean Row Profile' titleSuffix]);
+
+                if hasMask
+                    hold(ax3,'on');
+                    yl = ylim(ax3);
+                    rectangle(ax3,'Position',[bboxStrip(1), yl(1), bboxStrip(3), yl(2)-yl(1)], ...
+                            'EdgeColor',rectColor,'LineWidth',2);
+                    hold(ax3,'off');
+                    xlim(ax3, [1 size(S,2)]);
+                end
+
+                % Link x-axes like your script (axes must share limits to link)
+                linkaxes([ax1, ax2, ax3], 'x');
+
+            catch ME
+                self.setStatus_(sprintf('Click error: %s', ME.message));
+            end
+
+        end
+
+        function onImageClickSimple_(self, ~, ~)
+            % Open the rotated strip that corresponds to the currently previewed file
+            try
+                if isempty(self.RawStrips) || isempty(self.CurrentBB0) || isempty(self.CurrentIdxs)
+                    self.setStatus_('No strip boxes for the current preview.'); return;
+                end
+
+                % ensure the cache matches the currently highlighted file
+                selName = string(self.FileList.Value);
+                if selName == ""; self.setStatus_('No file selected.'); return; end
+
+                % click position in preview coords
+                cp = self.ImageAxes.CurrentPoint;  
+                cx = cp(1,1);  cy = cp(1,2);
+
+                % hit-test against cached boxes
+                BB0 = self.CurrentBB0;
+                inside = cx >= BB0(:,1) & cx <= (BB0(:,1)+BB0(:,3)) & ...
+                            cy >= BB0(:,2) & cy <= (BB0(:,2)+BB0(:,4));
+                hit = find(inside, 1, 'first');
+
+                if isempty(hit)
+                    self.setStatus_('Clicked outside all detected strips.'); return;
+                end
+
+                % show the already-cropped strip (no re-calc, no re-read)
+                gidx   = self.CurrentIdxs(hit);
+                Istrip = self.RawStrips{gidx};
+
+                f = uifigure('Name', sprintf('Cropped strip – %s', selName), ...
+                            'Position', [120 120 640 520]);
+                ax = uiaxes(f); ax.Position = [20 20 600 480];
+                imagesc(ax, Istrip); axis(ax,'image'); colormap(ax, gray);
+                title(ax, sprintf('Strip %d  [x=%.0f y=%.0f w=%.0f h=%.0f]', gidx, BB0(hit,:)));
+
+            catch ME
+                self.setStatus_(sprintf('Click error: %s', ME.message));
+
+            end
+
+            
+        end
+
+        function setBusy_(self, msg)
+            if nargin < 2 || isempty(msg); msg = 'Working...'; end
+            self.RunButton.Enable = 'off';
+            self.StatusLabel.Text = msg;
+            drawnow;
+        end
+
+        function setReady_(self,msg)
+            if nargin < 2 || isempty(msg); msg = 'Ready.'; end
+            self.RunButton.Enable = 'on';
+            self.StatusLabel.Text = msg;
+            drawnow;
+        end
+
+        function setStatus_(self,msg)
+            self.StatusLabel.Text = msg;
+            drawnow;
+        end
+
+        function clearAllState_(self)
+            % Pipeline results
+            self.RawStrips     = {};
+            self.x             = [];
+            self.BBoxes        = [];
+            self.FileIDs       = {};
+            self.RotatedStrips = {};
+            self.StripMasks    = {};
+            self.StdTestlineMasks = {};
+            self.ScoreMaps = {};
+            self.GhostFlags       = [];
+
+            % Cached per-preview state
+            self.CurrentBB0    = [];
+            self.CurrentIdxs   = [];
+
+            % File navigation
+            self.ImageFiles    = strings(0,1);
+            self.FileList.Items = {};
+
+            % Clear visuals
+            if ~isempty(self.ImageAxes) && isvalid(self.ImageAxes)
+                cla(self.ImageAxes);                                  % clear image
+                delete(findall(self.ImageAxes,'Type','rectangle'));   % clear overlays
+                axis(self.ImageAxes,'image');
+                pbaspect(self.ImageAxes,[7 5 1]);
+                colormap(self.ImageAxes, gray);
+            end
+            if ~isempty(self.PlotAxes) && isvalid(self.PlotAxes)
+                cla(self.PlotAxes);
+                title(self.PlotAxes,'Final fit / confidence');
+                xlabel(self.PlotAxes,'log10(x+1)'); ylabel(self.PlotAxes,'Intensity');
+                grid(self.PlotAxes,'on'); box(self.PlotAxes,'on');
+            end
+
+            % Status
+            self.setStatus_('Cleared previous data.');
+        end
+
+
+        function bringToFront_(self)
+            try
+                oldWS = self.UIFigure.WindowStyle;
+                self.UIFigure.WindowStyle = 'alwaysontop';
+                drawnow; 
+                pause(0.02);             % allow the window manager to process
+                self.UIFigure.WindowStyle = oldWS; % restore whatever it was ('normal' usually)
+                drawnow;
+            catch
+                % Fallbacks for older releases:
+                try
+                    show(self.UIFigure); 
+                end     % often brings a uifigure to front
+            end
+        end
+    end
+
+
+end

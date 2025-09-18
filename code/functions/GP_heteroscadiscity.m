@@ -8,7 +8,7 @@
 % enforces a longer aux-GP length-scale, and uses a soft-clamp + adaptive shrink on noise.
 %
 % USAGE:
-%   [y_hat, CI_95, theta_main_hat, theta_aux_hat, var_total] = ...
+%   [y_hat, CI, theta_main_hat, theta_aux_hat, var_total] = ...
 %       GP_heteroscadiscity(x, y, kernel, x_test, alpha_error)
 %
 % INPUTS:
@@ -21,7 +21,7 @@
 %
 % OUTPUTS:
 %   y_hat            - M-by-1 predictive mean (de-standardized)
-%   CI_95            - M-by-1 95% confidence-interval half-width (de-standardized)
+%   CI               - M-by-1 confidence-interval half-width (de-standardized)
 %   theta_main_hat   - [l; sigma_f] for the main GP
 %   theta_aux_hat    - [l_aux; sigma_f_aux; sigma_n_aux] for the auxiliary GP on log sigma^2
 %   var_total        - M-by-1 total predictive variance (main GP + heteroscedastic noise, de-standardized)
@@ -36,7 +36,7 @@
 % LICENSE:
 %   MIT Licence
 % -------------------------------------------------------------------------
-function [y_hat, CI_95, theta_main_hat, theta_aux_hat, var_total] = GP_heteroscadiscity(x, y, kernel, x_test, alpha_error)
+function [y_hat, CI, theta_main_hat, theta_aux_hat, var_total] = GP_heteroscadiscity(x, y, kernel, x_test, alpha_error)
 
     %% 1) Standardize inputs and outputs
     mu_x = mean(x, 1);
@@ -173,11 +173,11 @@ function [y_hat, CI_95, theta_main_hat, theta_aux_hat, var_total] = GP_heterosca
     var_total_s = var_main + w .* E_sigma2_clamped;
 
     z = norminv(1-alpha_error/2);
-    CI_95_s = z .* sqrt(var_total_s);
+    CI_s = z .* sqrt(var_total_s);
 
     %% 8) De-standardize outputs
     y_hat             = y_hat_s * sy + mu_y;
-    CI_95             = CI_95_s * sy;
+    CI             = CI_s * sy;
     sigma_y2          = sigma_y2 * (sy^2);
     sigma_y2_test_hat = sigma_y2_test_hat * (sy^2);
     var_total = var_total_s * (sy^2);

@@ -20,6 +20,11 @@ dataDir = ['data/raw_data/', folder];
 [rawStrips, x] = processLFIA(dataDir);
 numStrips = numel(rawStrips);
 
+cd('code/functions');
+[alpha_error, beta_error, export_path, figure_name, ...
+          units_figure, w, h, export_format, resolution] = user_input();
+cd('../..');
+
 % 2) Deskew each strip and build its mask
 cd('code/functions');
 maskThreshold = 30;
@@ -74,8 +79,6 @@ end
 % plot
 
 %%
-alpha_error = 0.05;
-beta_error = 0.05;
 
 xx = linspace(log10(0+1), max(log10(x+1)),1000)';
 % Define kernel
@@ -88,13 +91,15 @@ cd('code/functions');
 mn_blank = y_hat(1);
 std_blank = sqrt(var_total(1));
 LC = y_hat(1) + CI_95(1);
-LoD = LC<(y_hat - norminv(1-beta_error/2).*sqrt(var_total));
+LoD = min(xx(LC<(y_hat - norminv(1-beta_error/2).*sqrt(var_total))));
 
 
 
 
 
-cd('../..');
+
+
+
 lower_bound = y_hat-CI_95;
 upper_bound = y_hat+CI_95;
 
@@ -102,44 +107,15 @@ figure;
 plot(log10(x+1),testInt,'.'); hold on;
 plot(xx,y_hat);
 fill([xx; flipud(xx)], [lower_bound; flipud(upper_bound)], 'b', 'FaceAlpha', 0.1, 'EdgeColor', 'none'); hold off;
-not_so_tight('Y');
+ax_lim = not_so_tight('Y',gca);
 axis square; grid on;
+
+line([ax_lim(1), ax_lim(2)],[LC,LC]);
+line([LoD,LoD],[ax_lim(3),ax_lim(4)]);
 shg
 
+export_data(x, testInt, ghostFlags, xx, y_hat, lower_bound, upper_bound, ...
+    export_path, figure_name, units_figure, w, h, export_format, resolution, ...
+    LC, LoD, theta_main_hat, theta_aux_hat, kernel, alpha_error, beta_error);
 
-%% Export
-Data = [x,log10(x+1),testInt];
-Data_lab = {'conc', 'log10(conc+1)', 'testline int'};
-
-Model = [xx,y_hat,lower_bound,upper_bound];
-Model_lab = {'conc', 'testline int_hat', 'lower CI', 'upper CI'};
-
-hf_print = figure('Visible','off');
-plot(log10(x(~ghostFlags)+1),testInt(~ghostFlags),'.'); hold on;
-plot(xx,y_hat);
-fill([xx; flipud(xx)], [lower_bound; flipud(upper_bound)], 'b', 'FaceAlpha', 0.1, 'EdgeColor', 'none'); hold off;
-not_so_tight('Y');
-grid on;
-
-
-export_path = 'C:\Users\ceskilds\OneDrive - Imperial College London\Documents\mydoc20220808\Publications\Automated Analysis of LFIA strips';
-% cd(export_path);
-
-units_figure = 'centimeters';
-w = 15;
-h = 7;
-
-export_format = 'svg';
-
-resolution = num2str(1200);
-
-
-set(hf_print, 'Units', units_figure, 'Position', [0, 0, w, h]);
-print(gcf, [export_path,'/calibration.',export_format], ...
-      ['-d',export_format], ['-r', resolution]);
-
-
-
-
-
-
+cd('../..');

@@ -8,8 +8,8 @@
 % enforces a longer aux-GP length-scale, and uses a soft-clamp + adaptive shrink on noise.
 %
 % USAGE:
-%   [y_hat, CI_95, theta_main_hat, theta_aux_hat, sigma_y2, sigma_y2_test_hat] = ...
-%       GP_heteroscadiscity(x, y, kernel, x_test)
+%   [y_hat, CI_95, theta_main_hat, theta_aux_hat, var_total] = ...
+%       GP_heteroscadiscity(x, y, kernel, x_test, alpha_error)
 %
 % INPUTS:
 %   x                - N-by-D matrix of training inputs (D may be >=1)
@@ -17,21 +17,21 @@
 %   kernel           - Function handle: K = kernel(X1, X2, theta),
 %                      where theta = [l; sigma_f]
 %   x_test           - M-by-D matrix of test inputs
+%   alpha_error      - significance level for confidence interval (e.g. 0.05 for 95%)
 %
 % OUTPUTS:
-%   y_hat             - M-by-1 predictive mean (de-standardized)
-%   CI_95             - M-by-1 95% confidence-interval half-width (de-standardized)
-%   theta_main_hat    - [l; sigma_f] for the main GP
-%   theta_aux_hat     - [l_aux; sigma_f_aux; sigma_n_aux] for the auxiliary GP on log sigma^2
-%   sigma_y2          - N-by-1 estimated training-noise variances (de-standardized)
-%   sigma_y2_test_hat - M-by-1 predicted mean noise variance at x_test (de-standardized)
+%   y_hat            - M-by-1 predictive mean (de-standardized)
+%   CI_95            - M-by-1 95% confidence-interval half-width (de-standardized)
+%   theta_main_hat   - [l; sigma_f] for the main GP
+%   theta_aux_hat    - [l_aux; sigma_f_aux; sigma_n_aux] for the auxiliary GP on log sigma^2
+%   var_total        - M-by-1 total predictive variance (main GP + heteroscedastic noise, de-standardized)
 %
 % AUTHOR:
 %   Carl Emil Aae Eskildsen, Imperial College London
 % REVISED BY:
 %   Carl Emil Aae Eskildsen, May 2025  (added l_min and stable CI logic; fixed undefined theta_main_hat/theta_aux_hat; added tau clamp + shrink; excluded singletons from aux GP)
-% REVISED BY:
 %   Carl Emil Aae Eskildsen, July 2025 (added repCount; defined auxIdx; trained auxiliary GP on x_aux; enforced aux-GP length-scale floor; soft-clamp & adaptive shrink)
+%   Carl Emil Aae Eskildsen, Sept 2025 (simplified outputs: replaced sigma_y2 and sigma_y2_test_hat with var_total)
 %
 % LICENSE:
 %   MIT Licence

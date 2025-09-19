@@ -22,7 +22,7 @@ numStrips = numel(rawStrips);
 
 cd('code/functions');
 [alpha_error, beta_error, export_path, figure_name, ...
-          units_figure, w, h, export_format, resolution] = user_input();
+          units_figure, w, h, export_format, resolution, conc_unit] = user_input();
 cd('../..');
 
 % 2) Deskew each strip and build its mask
@@ -99,7 +99,6 @@ LoD = min(xx(LC<(y_hat - norminv(1-beta_error/2).*sqrt(var_total))));
 
 
 
-
 lower_bound = y_hat-CI_95;
 upper_bound = y_hat+CI_95;
 
@@ -116,6 +115,6 @@ shg
 
 export_data(x, testInt, ghostFlags, xx, y_hat, lower_bound, upper_bound, ...
     export_path, figure_name, units_figure, w, h, export_format, resolution, ...
-    LC, LoD, theta_main_hat, theta_aux_hat, kernel, alpha_error, beta_error);
+    LC, LoD, theta_main_hat, theta_aux_hat, kernel, alpha_error, beta_error, conc_unit);
 
 cd('../..');

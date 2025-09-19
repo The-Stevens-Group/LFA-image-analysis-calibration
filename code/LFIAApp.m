@@ -306,7 +306,7 @@ classdef LFIAApp < handle
 
                 %%%%%%%%%%%% must be supplied as user input %%%%%%%%%%%%
                 [alpha_error, beta_error, export_path, figure_name, ...
-                    units_figure, w, h, export_format, resolution] = user_input();
+                    units_figure, w, h, export_format, resolution, conc_unit] = user_input();
                 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
                 [y_hat, CI, theta_main_hat, theta_aux_hat, var_total] = GP_heteroscadiscity(log10(self.x(~ghostFlags)+1), testInt(~ghostFlags), kernel, xx,alpha_error);
@@ -328,18 +328,19 @@ classdef LFIAApp < handle
                     'MarkerEdgeColor','k', 'DisplayName','Calibration (used)');
                 plot(self.PlotAxes, log10(self.x(ghostFlags)+1), testInt(ghostFlags), 's', 'MarkerFaceColor',[0.8 0.8 0.8], ...
                     'MarkerEdgeColor','k', 'DisplayName','Calibration (ghost)');
-                plot(self.PlotAxes, xx, y_hat, 'LineWidth', 1.5, 'DisplayName','GP mean');
+                plot(self.PlotAxes, xx, y_hat, 'r-', 'LineWidth',1.5, 'DisplayName','GP mean');
 
                 fill(self.PlotAxes, [xx; flipud(xx)], [lower_bound; flipud(upper_bound)], ...
-                    [0 0.4470 0.7410], 'FaceAlpha', 0.1, 'EdgeColor', 'none', 'DisplayName',sprintf('%.1f%% CI', (1 - alpha_error)*100));
+                    'r', 'FaceAlpha', 0.1, 'EdgeColor', 'none', 'DisplayName',sprintf('%.1f%% CI', (1 - alpha_error)*100));
 
                 hold(self.PlotAxes,'off');
                 grid(self.PlotAxes,'on'); 
                 box(self.PlotAxes,'on'); 
                 axis(self.PlotAxes,'square');
 
-                title(self.PlotAxes,'GP fit with 95% CI'); 
-                xlabel(self.PlotAxes,'log_{10}(x+1)'); 
+                title(self.PlotAxes,'GP fit with confidence interval');
+                xlabel(self.PlotAxes,['Conc [', conc_unit, ']']);
+                setNiceLogTicks(self.PlotAxes, self.x(~ghostFlags));
                 ylabel(self.PlotAxes,'Intensity');
                 try
                     ax_lim = not_so_tight('Y', self.PlotAxes);

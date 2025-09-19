@@ -1,5 +1,5 @@
 function [alpha_error, beta_error, export_path, figure_name, ...
-          units_figure, w, h, export_format, resolution] = user_input()
+          units_figure, w, h, export_format, resolution, conc_unit] = user_input()
 % USER_INPUT
 % Defines user-specified parameters for LFIA strip analysis and export.
 %
@@ -22,6 +22,7 @@ function [alpha_error, beta_error, export_path, figure_name, ...
     base_dir    = 'C:\Users\ceskilds\OneDrive - Imperial College London\Documents\mydoc20220808\Publications';
     project_dir = 'Automated Analysis of LFIA strips';
     export_path = fullfile(base_dir, project_dir,'export');
+    conc_unit = 'ng/mL';
 
     % Figure file base name (without extension)
     figure_name = 'calibration';

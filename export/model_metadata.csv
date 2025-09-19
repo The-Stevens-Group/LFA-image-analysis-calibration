@@ -1,11 +1,11 @@
 Labels,Values
-LC,0.00235137926783942
-LoD,0.910041567043277
-RMSEC_scaled,0.174012804043949
-Main GP length-scale (l_main),1.10140108108109
-Main GP signal variance (sigma_f_main),1.021135830804
-Aux GP length-scale (l_aux),1.4198711471007
-Aux GP signal variance (sigma_f_aux),49.6608080379967
-Aux GP noise variance (sigma_n_aux),0.363287525745921
+LC,0.00232802431373162
+LoD [ng/mL],7.6511233565996
 alpha error,0.05
 beta error,0.05
+RMSEC_scaled,0.173214089398732
+Main GP length-scale (l_main),0.935242838494198
+Main GP signal variance (sigma_f_main),0.954741828039112
+Aux GP length-scale (l_aux),1.4198711471007
+Aux GP signal variance (sigma_f_aux),49.680503440726
+Aux GP noise variance (sigma_n_aux),0.363269454606421

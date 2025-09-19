@@ -1,6 +1,6 @@
 function export_data(x, testInt, ghostFlags, xx, y_hat, lower_bound, upper_bound, ...
     export_path, figure_name, units_figure, w, h, export_format, resolution, ...
-    LC, LoD, theta_main_hat, theta_aux_hat, kernel, alpha_error, beta_error)
+    LC, LoD, theta_main_hat, theta_aux_hat, kernel, alpha_error, beta_error, conc_unit)
 % EXPORT_DATA
 % Saves calibration data & model estimates to CSV, computes RMSEC_scaled
 % (in-sample, scale-free), exports metadata (LoD, LC, kernel params), and
@@ -31,13 +31,13 @@ function export_data(x, testInt, ghostFlags, xx, y_hat, lower_bound, upper_bound
 
     % ---------- 1) Export calibration data ----------
     Data = [x(:), log10(x(:)+1), testInt(:), ghostFlags(:)];
-    Data_lab = {'conc', 'log10_conc_plus1', 'testline_int', 'ghost_flag'};
+    Data_lab = {['conc [', conc_unit, ']'], 'log10_conc_plus1', 'testline_int', 'ghost_flag'};
     T_Data = array2table(Data, 'VariableNames', Data_lab);
     writetable(T_Data, fullfile(export_path, 'calibration_data.csv'));
 
     % ---------- 2) Export model estimates on grid ----------
     Model = [xx(:), y_hat(:), lower_bound(:), upper_bound(:)];
-    Model_lab = {'conc', 'testline_int_hat', 'lower_CI', 'upper_CI'};
+    Model_lab = {['conc [',conc_unit,']'], 'testline_int_hat', 'lower_CI', 'upper_CI'};
     T_Model = array2table(Model, 'VariableNames', Model_lab);
     writetable(T_Model, fullfile(export_path, 'model_estimates.csv'));
 
@@ -55,20 +55,20 @@ function export_data(x, testInt, ghostFlags, xx, y_hat, lower_bound, upper_bound
     % Table with readable labels
     Labels = { ...
         'LC'; ...
-        'LoD'; ...
+        ['LoD [', conc_unit,']']; ...
+        'alpha error'; ...
+        'beta error';...
         'RMSEC_scaled'; ...
         'Main GP length-scale (l_main)'; ...
         'Main GP signal variance (sigma_f_main)'; ...
         'Aux GP length-scale (l_aux)'; ...
         'Aux GP signal variance (sigma_f_aux)'; ...
-        'Aux GP noise variance (sigma_n_aux)'; ...
-        'alpha error'; ...
-        'beta error'};
+        'Aux GP noise variance (sigma_n_aux)'};
 
-    Values = [LC; LoD; RMSEC_scaled; ...
+    Values = [LC; power(10,LoD)-1; ...
+              alpha_error; beta_error; RMSEC_scaled; ...
               l_main; sigma_f_main; ...
-              l_aux; sigma_f_aux; sigma_n_aux; ...
-              alpha_error; beta_error];
+              l_aux; sigma_f_aux; sigma_n_aux];
 
     T_Meta = table(Labels, Values);
     writetable(T_Meta, fullfile(export_path, 'model_metadata.csv'));
@@ -77,17 +77,15 @@ function export_data(x, testInt, ghostFlags, xx, y_hat, lower_bound, upper_bound
     hf_print = figure('Visible','off'); 
     ha_print = axes; hold on;
 
-    % Calibration data (non-ghost vs ghost separately)
-    plot(log10(x(mask)+1), testInt(mask), 'o', 'MarkerFaceColor',[0.2 0.6 1], ...
-        'MarkerEdgeColor','k', 'DisplayName','Calibration (used)');
-    plot(log10(x(~mask)+1), testInt(~mask), 's', 'MarkerFaceColor',[0.8 0.8 0.8], ...
-        'MarkerEdgeColor','k', 'DisplayName','Calibration (ghost)');
+    % Calibration data
+    plot(ha_print, log10(x(mask)+1), testInt(mask), 'o', 'MarkerFaceColor',[0.2 0.6 1], ...
+        'MarkerEdgeColor','k', 'DisplayName','Calibration');
 
     % Model fit
-    plot(xx(:), y_hat(:), 'r-', 'LineWidth',1.5, 'DisplayName','GP mean');
+    plot(ha_print, xx, y_hat, 'r-', 'LineWidth',1.5, 'DisplayName','GP mean');
 
     % Confidence interval
-    fill([xx(:); flipud(xx(:))], [lower_bound(:); flipud(upper_bound(:))], ...
+    fill(ha_print, [xx; flipud(xx)], [lower_bound; flipud(upper_bound)], ...
         'r', 'FaceAlpha', 0.1, 'EdgeColor', 'none', 'DisplayName',sprintf('%.1f%% CI', (1 - alpha_error)*100));
 
     % Axes helpers
@@ -110,7 +108,11 @@ function export_data(x, testInt, ghostFlags, xx, y_hat, lower_bound, upper_bound
 
     box on;
 
-    xlabel('log_{10}(conc + 1)');
+    xlabel(['Conc [', conc_unit, ']']);
+%     xt = get(ha_print,'XTick');
+%     xticklabels(arrayfun(@(v) sprintf('%.0f',10.^v - 1), xt,'UniformOutput',false));
+    setNiceLogTicks(gca, x(~ghostFlags));
+
     ylabel('Test line intensity');
 
     % Legend

@@ -1,24 +1,20 @@
 function [stdTestlineMasks, windowScoresList, bestCols] = standardizeTestlineMask( ...
     testlineMasks, scoreMaps, ghostFlags, x)
-%STANDARDIZETESTLINEMASK Aligns all test‐line (and ghost) masks to a common
-% fixed size [Hstd × Wstd], positioning each rectangle to maximize (or
-% minimize, for ghosts) the mean score within each fixed Hstd×Wstd block,
-% **with the rectangle always anchored within the original mask’s horizontal span**.
-%
+% STANDARDIZETESTLINEMASK — fixed width, detector-anchored, area-max placement
 % Inputs:
-%   testlineMasks  – Nx1 cell array of binary masks (one per strip)
-%   scoreMaps      – Nx1 cell array of corresponding score maps
-%   ghostFlags     – Nx1 logical vector; true for ghost lines
-%   x              – Nx1 vector of concentration values (may contain NaNs)
+%   testlineMasks  Nx1 cell logical  (detector masks; define the span)
+%   scoreMaps      Nx1 cell double   (smoothed score maps)
+%   ghostFlags     Nx1 logical       (true => trough; maximize negative profile)
+%   x              Nx1 double        (used only to pool Wstd/Hstd from top 30%)
 %
 % Outputs:
-%   stdTestlineMasks – Nx1 cell array of standardized rectangular masks
-%   windowScoresList – Nx1 cell array of 1×Mi vectors of window mean‐scores
-%   bestCols         – Nx1 vector of chosen start‐column indices
+%   stdTestlineMasks  Nx1 cell logical  (final standardized rectangles)
+%   windowScoresList  Nx1 cell double   (scalar mean score in final window)
+%   bestCols          Nx1 double        (left edge of final window)
 
     N = numel(testlineMasks);
 
-    %% 1. Identify top 30% “high‐conc” strips
+    %% ----- Pool Wstd and Hstd from top 30% by x -----
     validIdx = find(~isnan(x));
     if isempty(validIdx)
         highIdx = 1:N;
@@ -28,118 +24,126 @@ function [stdTestlineMasks, windowScoresList, bestCols] = standardizeTestlineMas
         highIdx = validIdx(order(1:H));
     end
 
-    %% 2. Compute standard width Wstd
-    widths = zeros(numel(highIdx),1);
-    for k = 1:numel(highIdx)
-        M0 = testlineMasks{highIdx(k)};
-        widths(k) = sum(any(M0,1));
-    end
-    Wstd = max(1, round(median(widths)));
-
-    %% 3. Compute standard height Hstd from mask‐rows (central 80%)
+    widths  = zeros(numel(highIdx),1);
     heights = zeros(numel(highIdx),1);
     for k = 1:numel(highIdx)
         M0 = testlineMasks{highIdx(k)};
+        widths(k) = sum(any(M0,1));                 % detector width (columns)
+
         [rAll,~] = find(M0);
         if isempty(rAll)
             heights(k) = 1;
-            continue;
-        end
-        Hi = size(M0,1);
-        r0 = ceil(0.10*Hi);
-        r1 = floor(0.90*Hi);
-        inCentral = rAll >= r0 & rAll <= r1;
-        rs = rAll(inCentral);
-        if isempty(rs)
-            heights(k) = max(rAll)-min(rAll)+1;
         else
-            heights(k) = max(rs)-min(rs)+1;
+            Hi = size(M0,1);
+            r0 = ceil(0.10*Hi); r1 = floor(0.90*Hi);
+            inC = rAll>=r0 & rAll<=r1;
+            rs  = rAll(inC);
+            if isempty(rs)
+                heights(k) = max(rAll)-min(rAll)+1;
+            else
+                heights(k) = max(rs)-min(rs)+1;
+            end
         end
     end
+    Wstd = max(1, round(median(widths)));
     Hstd = max(1, round(median(heights)));
 
-    %% 4. Slide & place Hstd×Wstd rectangles on each strip
-    stdTestlineMasks  = cell(N,1);
+    % must match the visualizer
+    smoothWinFrac = 0.01;   % small optional smoothing (no baseline subtraction)
+    alphaOverlap  = 0.60;   % fallback: require ≥60% overlap with detector
+
+    stdTestlineMasks = cell(N,1);
     windowScoresList = cell(N,1);
     bestCols         = nan(N,1);
 
     for i = 1:N
-        S       = scoreMaps{i};
-        M0      = testlineMasks{i};
-        isGhost = ghostFlags(i);
-
-        if isempty(S) || isempty(M0)
-            stdTestlineMasks{i}  = false(size(M0));
+        S    = scoreMaps{i};
+        Mdet = testlineMasks{i};
+        if isempty(S) || isempty(Mdet)
+            stdTestlineMasks{i} = false(size(Mdet));
             windowScoresList{i} = [];
-            continue;
+            bestCols(i) = NaN;
+            continue
         end
 
         [Hi, Wi] = size(S);
+        isGhost  = logical(ghostFlags(i));
 
-        % Determine mask's vertical center
-        [rAll,~] = find(M0);
-        if isempty(rAll)
-            centerMask = round(Hi/2);
+        % ---- Detector span (columns) ----
+        detCols = find(any(Mdet,1));
+        if isempty(detCols)
+            spanMin = 1; spanMax = Wi;
         else
-            centerMask = round((min(rAll)+max(rAll))/2);
+            spanMin = min(detCols); spanMax = max(detCols);
         end
 
-        % Vertical placement
+        % ---- Vertical placement: center of detector rows; fixed Hstd ----
+        detRows = find(any(Mdet,2));
+        if isempty(detRows), centerMask = round(Hi/2);
+        else,                centerMask = round((min(detRows)+max(detRows))/2);
+        end
         rStart = max(1, min(centerMask - floor(Hstd/2), Hi - Hstd + 1));
         rEnd   = rStart + Hstd - 1;
 
-        % Determine horizontal span of original mask
-        maskCols = find(any(M0,1));
-        maskMin  = min(maskCols);
-        maskMax  = max(maskCols);
-
-        % Horizontal search range: ensure left edge stays within [maskMin .. maskMax-Wstd+1]
-        startMin = maskMin;
-        startMax = maskMax - Wstd + 1;
-        if startMax < startMin
-            % mask narrower than Wstd: clamp to maskMin
-            offsets = maskMin;
-        else
-            offsets = startMin:startMax;
+        % ---- Lane profile from the SAME rows we will quantify (raw) ----
+        colProf = mean(S(rStart:rEnd, :), 1);      % no baseline subtraction
+        if smoothWinFrac > 0
+            sw = max(3, round(Wi * smoothWinFrac));
+            if mod(sw,2)==0, sw = sw+1; end
+            colProf = smoothdata(colProf, 'movmean', sw);
         end
 
-        numOff = numel(offsets);
-        windowScores = nan(1,numOff);
+        % Objective profile (flip for ghosts to seek troughs)
+        objProf = colProf;
+        if isGhost, objProf = -objProf; end
 
-        % initialize best score so it always updates
-        if isGhost
-            bestScore = +inf;
+        % ---- Fixed window width for ALL strips ----
+        W = min(Wstd, Wi);                         % guard if image narrower
+
+        % ---- Candidate left edges: fit image & center inside span ----
+        if Wi < W
+            L = 1;                                 % degenerate: occupy full width
         else
-            bestScore = -inf;
-        end
-        bestCol   = offsets(1);
+            leftAll  = 1:(Wi - W + 1);
+            centers  = leftAll + (W-1)/2;          % supports even/odd widths
 
-        % Slide window over allowed offsets
-        for idxOff = 1:numOff
-            cStart = offsets(idxOff);
-            cEnd   = min(Wi, cStart + Wstd - 1);
+            % primary constraint: window center inside detector span
+            centerOK = (centers >= (spanMin - 0.5)) & (centers <= (spanMax + 0.5));
+            Lcands   = leftAll(centerOK);
 
-            % Score over the full fixed Hstd×Wstd block
-            patch = S(rStart:rEnd, cStart:cEnd);
-            mval  = mean(patch(:));
-            windowScores(idxOff) = mval;
+            if isempty(Lcands)
+                % fallback: require ≥ alphaOverlap of window inside detector span
+                ov = max(0, min(leftAll+W-1, spanMax) - max(leftAll, spanMin) + 1);
+                Lcands = leftAll( ov >= max(1, round(alphaOverlap*W)) );
+                if isempty(Lcands)
+                    % final fallback: closest-to-span center that fits image
+                    [~,k] = min(abs(centers - min(max((spanMin+spanMax)/2,1),Wi)));
+                    Lcands = leftAll(k);
+                end
+            end
 
-            % update best
-            if (~isGhost && mval > bestScore) || (isGhost && mval < bestScore)
-                bestScore = mval;
-                bestCol   = cStart;
+            % exact sliding-area among allowed candidates (objective = objProf)
+            cs = [0, cumsum(objProf)];
+            areas = cs(Lcands + W) - cs(Lcands);
+
+            % strict argmax; tie-break by leftmost equal-maximum
+            [~, im] = max(areas);
+            L = Lcands(im);
+            epsA = max(1e-12, 1e-6 * max(abs(areas)));
+            ties = find(areas >= areas(im) - epsA);
+            if numel(ties) > 1
+                L = Lcands(ties(1));   % leftmost among equal maxima
             end
         end
+        R = L + W - 1;
 
-        % store diagnostics
-        windowScoresList{i} = windowScores;
-        bestCols(i)         = bestCol;
-
-        % build standardized mask
-        rect = false(Hi, Wi);
-        cStart = bestCol;
-        cEnd   = min(Wi, cStart + Wstd - 1);
-        rect(rStart:rEnd, cStart:cEnd) = true;
+        % ---- Build standardized mask & outputs ----
+        rect = false(size(S));
+        rect(rStart:rEnd, L:R) = true;
         stdTestlineMasks{i} = rect;
+
+        % Quantification uses the score map mean (not objProf)
+        windowScoresList{i} = mean(S(rStart:rEnd, L:R), 'all');
+        bestCols(i)         = L;
     end
 end

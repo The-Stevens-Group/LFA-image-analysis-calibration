@@ -9,11 +9,11 @@ clear; close all; clc
 
 % 1) Load and crop raw strips + concentrations
 
-% folder = '80nm_10_AuNP';
+folder = '80nm_10_AuNP';
 % folder = '80nm_AuNP';
 % folder = '120nm_10_PtNC';
 % folder = 'Single LFIA Images';
-folder = 'old_test_data';
+% folder = 'old_test_data';
 
 
 dataDir = ['data/raw_data/', folder];

@@ -602,7 +602,30 @@ classdef LFIAApp < handle
                 % --- Subplot 3: mean-row profile with bbox x-span highlighted ---
                 % Ensure scoreMap is 2D double
                 S = double(scoreMap);
-                plot(ax3, 1:size(S,2), mean(S,1), 'LineWidth',1.2);
+                H = size(S,1); 
+                W = size(S,2);
+                
+                % Use the *lane rows* from the standardized mask bbox
+                if hasMask
+                    rStart = max(1, bboxStrip(2));
+                    rEnd   = min(H, bboxStrip(2) + bboxStrip(4) - 1);
+                else
+                    rStart = 1;
+                    rEnd   = H;
+                end
+                
+                % Lane-restricted profile (same rows the standardizer/quant uses)
+                prof = mean(S(rStart:rEnd, :), 1);
+                
+                % Optional: same smoothing as the standardizer (0.01 of columns)
+                smoothWinFrac = 0.01;             % set to 0 if you disabled it there
+                if smoothWinFrac > 0
+                    sw = max(3, round(W * smoothWinFrac));
+                    if mod(sw,2)==0, sw = sw+1; end     % make odd
+                    prof = smoothdata(prof, 'movmean', sw);
+                end
+
+                plot(ax3, 1:W, prof, 'LineWidth', 1.2);
                 grid(ax3,'on'); 
                 xlabel(ax3,'Column Index'); 
                 ylabel(ax3,'Score Value');

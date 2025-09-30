@@ -300,41 +300,59 @@ classdef LFIAApp < handle
                 % GP fit
                 self.setBusy_('Fitting GP with heteroscedastic noise...');disp("Fitting GP with heteroscedastic noise...");
 
-                xx = linspace(min(log10(self.x+1)), max(log10(self.x+1)),1000)';
+                xx = linspace(log10(0+1), max(log10(self.x+1)),1000)';
                 % Define kernel
                 kernel = @(xi,xj,theta) theta(2)^2 * exp(-0.5 * (xi - xj').^2 / theta(1)^2);
 
-                [y_hat, CI_95, theta_main_hat, theta_aux_hat, sigma_y2, sigma_y2_test_hat] = GP_heteroscadiscity(log10(self.x(~ghostFlags)+1), testInt(~ghostFlags), kernel, xx);
+                %%%%%%%%%%%% must be supplied as user input %%%%%%%%%%%%
+                [alpha_error, beta_error, export_path, figure_name, ...
+                    units_figure, w, h, export_format, resolution, conc_unit] = user_input();
+                %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
-                lower_bound = y_hat-CI_95;
-                upper_bound = y_hat+CI_95;
+                [y_hat, CI, theta_main_hat, theta_aux_hat, var_total] = GP_heteroscadiscity(log10(self.x(~ghostFlags)+1), testInt(~ghostFlags), kernel, xx,alpha_error);
+
+                lower_bound = y_hat-CI;
+                upper_bound = y_hat+CI;
+
+                mn_blank = y_hat(1);
+                std_blank = sqrt(var_total(1));
+                LC = y_hat(1) + CI(1);
+                LoD = min(xx(LC<(y_hat - norminv(1-beta_error/2).*sqrt(var_total))));
                 
 
                 % Plot
                 cla(self.PlotAxes);
                 hold(self.PlotAxes,'on');
 
-                plot(self.PlotAxes, log10(self.x+1), testInt, '.', 'MarkerSize', 12);
-                plot(self.PlotAxes, xx, y_hat, 'LineWidth', 1.5);
+                plot(self.PlotAxes, log10(self.x(~ghostFlags)+1), testInt(~ghostFlags), 'o', 'MarkerFaceColor',[0.2 0.6 1], ...
+                    'MarkerEdgeColor','k', 'DisplayName','Calibration (used)');
+                plot(self.PlotAxes, log10(self.x(ghostFlags)+1), testInt(ghostFlags), 's', 'MarkerFaceColor',[0.8 0.8 0.8], ...
+                    'MarkerEdgeColor','k', 'DisplayName','Calibration (ghost)');
+                plot(self.PlotAxes, xx, y_hat, 'r-', 'LineWidth',1.5, 'DisplayName','GP mean');
 
                 fill(self.PlotAxes, [xx; flipud(xx)], [lower_bound; flipud(upper_bound)], ...
-                    [0 0.4470 0.7410], 'FaceAlpha', 0.1, 'EdgeColor', 'none');
+                    'r', 'FaceAlpha', 0.1, 'EdgeColor', 'none', 'DisplayName',sprintf('%.1f%% CI', (1 - alpha_error)*100));
 
                 hold(self.PlotAxes,'off');
                 grid(self.PlotAxes,'on'); 
                 box(self.PlotAxes,'on'); 
                 axis(self.PlotAxes,'square');
 
-                title(self.PlotAxes,'GP fit with 95% CI'); 
-                xlabel(self.PlotAxes,'log_{10}(x+1)'); 
+                title(self.PlotAxes,'GP fit with confidence interval');
+                xlabel(self.PlotAxes,['Conc [', conc_unit, ']']);
+                setNiceLogTicks(self.PlotAxes, self.x(~ghostFlags));
                 ylabel(self.PlotAxes,'Intensity');
                 try
-                    %not_so_tight('Y'); 
+                    ax_lim = not_so_tight('Y', self.PlotAxes);
+                    line(self.PlotAxes, [ax_lim(1), ax_lim(2)], [LC, LC], ...
+                        'Color','m','LineStyle','--','DisplayName','LC');
+
+                    line(self.PlotAxes, [LoD, LoD], [ax_lim(3), ax_lim(4)], ...
+                        'Color','k','LineStyle','--','DisplayName','LoD');
+
+                    legend(self.PlotAxes, 'Location','northwest','Box','on');
                 catch
                 end
-
-
-
 
 
             end

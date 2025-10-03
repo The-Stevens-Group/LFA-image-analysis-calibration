@@ -7,9 +7,14 @@
 cd('C:\Users\ceskilds\OneDrive - Imperial College London\Documents\mydoc20220808\Publications\Automated Analysis of LFIA strips'); % project folder
 clear; close all; clc
 
+[alpha_error, beta_error, export_path, figure_name, ...
+          units_figure, w, h, export_format, resolution, conc_unit, overlay_LDR] = user_input();
+
+
 % 1) Load and crop raw strips + concentrations
 
-folder = '80nm_10_AuNP';
+folder = '40nm_AUNP';
+% folder = '80nm_10_AuNP';
 % folder = '80nm_AuNP';
 % folder = '120nm_10_PtNC';
 % folder = 'Single LFIA Images';
@@ -70,76 +75,37 @@ for i = 1:N
     end
 end
 
-
-% plot
-
-%%
-alpha_error = 0.05;
-beta_error = 0.05;
-
+%% GP regression modelling
 xx = linspace(log10(0+1), max(log10(x+1)),1000)';
 % Define kernel
 kernel = @(xi,xj,theta) theta(2)^2 * exp(-0.5 * (xi - xj').^2 / theta(1)^2);
-% ghostFlags(2) = true;
 cd('code/functions');
-[y_hat, CI_95, theta_main_hat, theta_aux_hat, var_total] = GP_heteroscadiscity(log10(x(~ghostFlags)+1), testInt(~ghostFlags), kernel, xx, alpha_error);
+[y_hat, CI_95, theta_main_hat, theta_aux_hat, var_total] = GP_heteroscedasticity(log10(x(~ghostFlags)+1), testInt(~ghostFlags), kernel, xx, alpha_error);
 
-
-mn_blank = y_hat(1);
-std_blank = sqrt(var_total(1));
-LC = y_hat(1) + CI_95(1);
-LoD = LC<(y_hat - norminv(1-beta_error/2).*sqrt(var_total));
-
-
-
-
-
-cd('../..');
 lower_bound = y_hat-CI_95;
 upper_bound = y_hat+CI_95;
 
-figure;
-plot(log10(x+1),testInt,'.'); hold on;
-plot(xx,y_hat);
-fill([xx; flipud(xx)], [lower_bound; flipud(upper_bound)], 'b', 'FaceAlpha', 0.1, 'EdgeColor', 'none'); hold off;
-not_so_tight('Y');
-axis square; grid on;
-shg
+% LoD
+mn_blank = y_hat(1);
+std_blank = sqrt(var_total(1));
+LC = y_hat(1) + CI_95(1);
+LoD = min(xx(LC<(y_hat - norminv(1-beta_error/2).*sqrt(var_total))));
 
+% Compute LDR
+[ldr_conc, ldr_x, idx_range, info_ldr] = estimate_LDR( ...
+    xx, y_hat, var_total, ...
+    'Monotone', true, ...
+    'Smooth', 0, ...
+    'LoD_x', LoD);
+        
+% fprintf('LDR ≈ [%.3g, %.3g] (conc units)\n', ldr_conc(1), ldr_conc(2));
 
-%% Export
-Data = [x,log10(x+1),testInt];
-Data_lab = {'conc', 'log10(conc+1)', 'testline int'};
-
-Model = [xx,y_hat,lower_bound,upper_bound];
-Model_lab = {'conc', 'testline int_hat', 'lower CI', 'upper CI'};
-
-hf_print = figure('Visible','off');
-plot(log10(x(~ghostFlags)+1),testInt(~ghostFlags),'.'); hold on;
-plot(xx,y_hat);
-fill([xx; flipud(xx)], [lower_bound; flipud(upper_bound)], 'b', 'FaceAlpha', 0.1, 'EdgeColor', 'none'); hold off;
-not_so_tight('Y');
-grid on;
-
-
-export_path = 'C:\Users\ceskilds\OneDrive - Imperial College London\Documents\mydoc20220808\Publications\Automated Analysis of LFIA strips';
-% cd(export_path);
-
-units_figure = 'centimeters';
-w = 15;
-h = 7;
-
-export_format = 'svg';
-
-resolution = num2str(1200);
-
-
-set(hf_print, 'Units', units_figure, 'Position', [0, 0, w, h]);
-print(gcf, [export_path,'/calibration.',export_format], ...
-      ['-d',export_format], ['-r', resolution]);
-
-
-
-
-
+cd('../..');
+    %% Export
+cd('code/functions');
+export_data(x, testInt, ghostFlags, xx, y_hat, lower_bound, upper_bound, ...
+    export_path, figure_name, units_figure, w, h, export_format, resolution, ...
+    LC, LoD, theta_main_hat, theta_aux_hat, kernel, alpha_error, beta_error, conc_unit, ...
+    ldr_x, ldr_conc, overlay_LDR)
+cd('../..');
 

@@ -1,6 +1,8 @@
 function export_data(x, testInt, ghostFlags, xx, y_hat, lower_bound, upper_bound, ...
     export_path, figure_name, units_figure, w, h, export_format, resolution, ...
-    LC, LoD, theta_main_hat, theta_aux_hat, kernel, alpha_error, beta_error, conc_unit)
+    LC, LoD, theta_main_hat, theta_aux_hat, kernel, alpha_error, beta_error, conc_unit, ...
+    ldr_x, ldr_conc, overlay_LDR)
+
 % EXPORT_DATA
 % Saves calibration data & model estimates to CSV, computes RMSEC_scaled
 % (in-sample, scale-free), exports metadata (LoD, LC, kernel params), and
@@ -21,145 +23,183 @@ function export_data(x, testInt, ghostFlags, xx, y_hat, lower_bound, upper_bound
 %   model_metadata.csv
 %   <figure_name>.<export_format>
 
-    % ---------- 0) Prep ----------
-    if ~exist(export_path, 'dir')
-        mkdir(export_path);
+% ---------- 0) Prep ----------
+if ~exist(export_path, 'dir')
+    mkdir(export_path);
+end
+mask   = ~ghostFlags(:);
+x_tr   = log10(x(mask)+1);
+y_tr   = testInt(mask);
+
+% ---------- 1) Export calibration data ----------
+Data = [x(:), log10(x(:)+1), testInt(:), ghostFlags(:)];
+Data_lab = {['conc [', conc_unit, ']'], 'log10_conc_plus1', 'testline_int', 'ghost_flag'};
+T_Data = array2table(Data, 'VariableNames', Data_lab);
+writetable(T_Data, fullfile(export_path, 'calibration_data.csv'));
+
+% ---------- 2) Export model estimates on grid ----------
+Model = [xx(:), y_hat(:), lower_bound(:), upper_bound(:)];
+Model_lab = {['conc [',conc_unit,']'], 'testline_int_hat', 'lower_CI', 'upper_CI'};
+T_Model = array2table(Model, 'VariableNames', Model_lab);
+writetable(T_Model, fullfile(export_path, 'model_estimates.csv'));
+
+% ---------- 3) Compute RMSEC_scaled (no refit) ----------
+y_fit = gp_in_sample_fit(x_tr, y_tr, kernel, theta_main_hat);
+RMSEC_scaled = sqrt(mean((y_tr - y_fit).^2)) / std(y_tr);
+
+% ---------- 4) Export metadata ----------
+l_main       = theta_main_hat(1);
+sigma_f_main = theta_main_hat(2);
+l_aux        = theta_aux_hat(1);
+sigma_f_aux  = theta_aux_hat(2);
+sigma_n_aux  = theta_aux_hat(3);
+
+% Table with readable labels
+Labels = { ...
+    'LC'; ...
+    ['LoD [', conc_unit,']']; ...
+    'alpha error'; ...
+    'beta error';...
+    ['LDR low [',conc_unit,']'];...
+    ['LDR high [',conc_unit,']'];...
+    'RMSEC_scaled'; ...
+    'Main GP length-scale (l_main)'; ...
+    'Main GP signal variance (sigma_f_main)'; ...
+    'Aux GP length-scale (l_aux)'; ...
+    'Aux GP signal variance (sigma_f_aux)'; ...
+    'Aux GP noise variance (sigma_n_aux)'};
+
+Values = [LC; power(10,LoD)-1; ...
+    alpha_error; beta_error; ldr_conc(1); ldr_conc(2); RMSEC_scaled; ...
+    l_main; sigma_f_main; ...
+    l_aux; sigma_f_aux; sigma_n_aux];
+
+T_Meta = table(Labels, Values);
+writetable(T_Meta, fullfile(export_path, 'model_metadata.csv'));
+
+% ---------- 5) Figure ----------
+hf_print = figure('Visible','off');
+ha_print = axes; hold on;
+
+% --- Colorblind-safe palette & styles ---
+col.blue   = [0 0.447 0.741];     % calibration points
+col.red    = [0.850 0.325 0.098]; % GP mean (keep red)  ← set to col.teal if you prefer
+col.teal   = [0 0.620 0.451];     % (alt GP mean)
+col.gray   = [0.55 0.55 0.55];    % LC
+col.black  = [0.10 0.10 0.10];    % LoD
+col.ldrFill= [0.86 0.94 0.86];    % LDR fill
+col.ldrEdge= [0.10 0.50 0.10];    % LDR edge lines
+
+MS = 6;         % marker size
+LW = 1.8;       % main line width
+LW_Thick = 2.6; % LoD emphasis
+CIalpha = 0.15; % CI opacity
+
+gpColor = col.red; % or: gpColor = col.teal;
+
+% Calibration data
+plot(ha_print, log10(x(mask)+1), testInt(mask), 'o', ...
+    'MarkerFaceColor', col.blue, 'MarkerEdgeColor','k', ...
+    'MarkerSize', MS, 'LineWidth', 0.5, 'DisplayName','Calibration');
+
+% Model fit
+plot(ha_print, xx, y_hat, '-', 'Color', gpColor, 'LineWidth', LW, 'DisplayName','GP mean');
+
+% Confidence interval
+fill(ha_print, [xx; flipud(xx)], [lower_bound; flipud(upper_bound)], ...
+    gpColor, 'FaceAlpha', CIalpha, 'EdgeColor', 'none', ...
+    'DisplayName', sprintf('%.1f%% CI', (1 - alpha_error)*100));
+
+% Axes helpers
+try
+    ax_lim = not_so_tight('Y', ha_print);
+catch
+    axis tight; ax = axis; ax_lim = ax([1 2 3 4]);
+end
+grid on;
+
+% ---------- Linear Dynamic Range (LDR) overlay ----------
+if overlay_LDR
+    if exist('ldr_x','var') && all(isfinite(ldr_x))
+        % shaded band (behind points/CI)
+        hp = patch(ha_print, ...
+            [ldr_x(1) ldr_x(2) ldr_x(2) ldr_x(1)], ...
+            [ax_lim(3) ax_lim(3) ax_lim(4) ax_lim(4)], ...
+            col.ldrFill, ...
+            'FaceAlpha', 0.35, 'EdgeColor','none', 'DisplayName','LDR');
+        uistack(hp,'bottom');
+
+        % end markers
+        line([ldr_x(1) ldr_x(1)], [ax_lim(3) ax_lim(4)], ...
+            'Color', col.ldrEdge, 'LineStyle','-', 'LineWidth', LW, 'HandleVisibility','off');
+        line([ldr_x(2) ldr_x(2)], [ax_lim(3) ax_lim(4)], ...
+            'Color', col.ldrEdge, 'LineStyle','-', 'LineWidth', LW, 'HandleVisibility','off');
     end
-    mask   = ~ghostFlags(:);
-    x_tr   = log10(x(mask)+1);
-    y_tr   = testInt(mask);
+end
 
-    % ---------- 1) Export calibration data ----------
-    Data = [x(:), log10(x(:)+1), testInt(:), ghostFlags(:)];
-    Data_lab = {['conc [', conc_unit, ']'], 'log10_conc_plus1', 'testline_int', 'ghost_flag'};
-    T_Data = array2table(Data, 'VariableNames', Data_lab);
-    writetable(T_Data, fullfile(export_path, 'calibration_data.csv'));
+% LC (secondary) – light gray, dotted, thin
+if ~isempty(LC) && isfinite(LC)
+    line([ax_lim(1), ax_lim(2)], [LC, LC], ...
+        'Color', col.gray, 'LineStyle', ':', 'LineWidth', 1.2, 'DisplayName','LC');
+end
 
-    % ---------- 2) Export model estimates on grid ----------
-    Model = [xx(:), y_hat(:), lower_bound(:), upper_bound(:)];
-    Model_lab = {['conc [',conc_unit,']'], 'testline_int_hat', 'lower_CI', 'upper_CI'};
-    T_Model = array2table(Model, 'VariableNames', Model_lab);
-    writetable(T_Model, fullfile(export_path, 'model_estimates.csv'));
+% LoD (primary) – dark, thicker, dashed + annotation
+if ~isempty(LoD) && isfinite(LoD)
+    line([LoD, LoD], [ax_lim(3), ax_lim(4)], ...
+        'Color', col.black, 'LineStyle','--', 'LineWidth', LW_Thick, 'DisplayName','LoD');
+end
 
-    % ---------- 3) Compute RMSEC_scaled (no refit) ----------
-    y_fit = gp_in_sample_fit(x_tr, y_tr, kernel, theta_main_hat);
-    RMSEC_scaled = sqrt(mean((y_tr - y_fit).^2)) / std(y_tr);
+box on;
+xlabel(['Conc [', conc_unit, ']']);
+setNiceLogTicks(gca, x(~ghostFlags));
+ylabel('Test line intensity');
 
-    % ---------- 4) Export metadata ----------
-    l_main       = theta_main_hat(1);
-    sigma_f_main = theta_main_hat(2);
-    l_aux        = theta_aux_hat(1);
-    sigma_f_aux  = theta_aux_hat(2);
-    sigma_n_aux  = theta_aux_hat(3);
+% Legend
+legend('Location','best','Box','on');
 
-    % Table with readable labels
-    Labels = { ...
-        'LC'; ...
-        ['LoD [', conc_unit,']']; ...
-        'alpha error'; ...
-        'beta error';...
-        'RMSEC_scaled'; ...
-        'Main GP length-scale (l_main)'; ...
-        'Main GP signal variance (sigma_f_main)'; ...
-        'Aux GP length-scale (l_aux)'; ...
-        'Aux GP signal variance (sigma_f_aux)'; ...
-        'Aux GP noise variance (sigma_n_aux)'};
+hold off;
 
-    Values = [LC; power(10,LoD)-1; ...
-              alpha_error; beta_error; RMSEC_scaled; ...
-              l_main; sigma_f_main; ...
-              l_aux; sigma_f_aux; sigma_n_aux];
+% Print & close
+set(hf_print, 'Units', units_figure, 'Position', [0, 0, w, h]);
+print(hf_print, fullfile(export_path, [figure_name '.' export_format]), ...
+    ['-d' export_format], ['-r' num2str(resolution)]);
+close(hf_print);
 
-    T_Meta = table(Labels, Values);
-    writetable(T_Meta, fullfile(export_path, 'model_metadata.csv'));
-
-    % ---------- 5) Figure ----------
-    hf_print = figure('Visible','off'); 
-    ha_print = axes; hold on;
-
-    % Calibration data
-    plot(ha_print, log10(x(mask)+1), testInt(mask), 'o', 'MarkerFaceColor',[0.2 0.6 1], ...
-        'MarkerEdgeColor','k', 'DisplayName','Calibration');
-
-    % Model fit
-    plot(ha_print, xx, y_hat, 'r-', 'LineWidth',1.5, 'DisplayName','GP mean');
-
-    % Confidence interval
-    fill(ha_print, [xx; flipud(xx)], [lower_bound; flipud(upper_bound)], ...
-        'r', 'FaceAlpha', 0.1, 'EdgeColor', 'none', 'DisplayName',sprintf('%.1f%% CI', (1 - alpha_error)*100));
-
-    % Axes helpers
-    try
-        ax_lim = not_so_tight('Y', ha_print);
-    catch
-        axis tight; ax = axis; ax_lim = ax([1 2 3 4]);
-    end
-    grid on;
-
-    % LC and LoD lines
-    if ~isempty(LC) && isfinite(LC)
-        line([ax_lim(1), ax_lim(2)], [LC, LC], ...
-            'Color','m','LineStyle','--','DisplayName','LC');
-    end
-    if ~isempty(LoD) && isfinite(LoD)
-        line([LoD, LoD], [ax_lim(3), ax_lim(4)], ...
-            'Color','k','LineStyle','--','DisplayName','LoD');
-    end
-
-    box on;
-
-    xlabel(['Conc [', conc_unit, ']']);
-%     xt = get(ha_print,'XTick');
-%     xticklabels(arrayfun(@(v) sprintf('%.0f',10.^v - 1), xt,'UniformOutput',false));
-    setNiceLogTicks(gca, x(~ghostFlags));
-
-    ylabel('Test line intensity');
-
-    % Legend
-    legend('Location','best','Box','on');
-
-    hold off;
-
-    % Print & close
-    set(hf_print, 'Units', units_figure, 'Position', [0, 0, w, h]);
-    print(hf_print, fullfile(export_path, [figure_name '.' export_format]), ...
-        ['-d' export_format], ['-r' num2str(resolution)]);
-    close(hf_print);
 end
 
 % ===== Local helper: in-sample GP predictions with fixed hyperparameters =====
 function y_fit = gp_in_sample_fit(x_raw, y_raw, kernel, theta_main_hat)
-    % Standardize
-    mu_x = mean(x_raw, 1);
-    sx   = std(x_raw, 0, 1);  sx(sx==0) = 1;
-    x_s  = (x_raw - mu_x) ./ sx;
+% Standardize
+mu_x = mean(x_raw, 1);
+sx   = std(x_raw, 0, 1);  sx(sx==0) = 1;
+x_s  = (x_raw - mu_x) ./ sx;
 
-    mu_y = mean(y_raw);
-    sy   = std(y_raw);  if sy==0, sy=1; end
-    y_s  = (y_raw - mu_y) / sy;
+mu_y = mean(y_raw);
+sy   = std(y_raw);  if sy==0, sy=1; end
+y_s  = (y_raw - mu_y) / sy;
 
-    N = size(x_s,1);
+N = size(x_s,1);
 
-    % Heteroscedastic diagonal from replicates
-    sigma_y  = nan(N,1);
-    ux = unique(x_s, 'rows');
-    for i = 1:size(ux,1)
-        idx = ismember(x_s, ux(i,:), 'rows');
-        replicate_s = std(y_s(idx));
-        if replicate_s < 1e-6, replicate_s = 1e-6; end
-        sigma_y(idx) = replicate_s;
-    end
-    sigma_y2 = sigma_y.^2;
+% Heteroscedastic diagonal from replicates
+sigma_y  = nan(N,1);
+ux = unique(x_s, 'rows');
+for i = 1:size(ux,1)
+    idx = ismember(x_s, ux(i,:), 'rows');
+    replicate_s = std(y_s(idx));
+    if replicate_s < 1e-6, replicate_s = 1e-6; end
+    sigma_y(idx) = replicate_s;
+end
+sigma_y2 = sigma_y.^2;
 
-    % GP linear solves with fixed theta
-    K   = kernel(x_s, x_s, theta_main_hat) + diag(sigma_y2) + 1e-5*eye(N);
-    L   = chol(K, 'lower');
-    al  = L' \ (L \ y_s);
+% GP linear solves with fixed theta
+K   = kernel(x_s, x_s, theta_main_hat) + diag(sigma_y2) + 1e-5*eye(N);
+L   = chol(K, 'lower');
+al  = L' \ (L \ y_s);
 
-    % Predict at training inputs
-    Kxx = kernel(x_s, x_s, theta_main_hat);
-    y_fit_s = Kxx * al;
+% Predict at training inputs
+Kxx = kernel(x_s, x_s, theta_main_hat);
+y_fit_s = Kxx * al;
 
-    % De-standardize
-    y_fit = y_fit_s * sy + mu_y;
+% De-standardize
+y_fit = y_fit_s * sy + mu_y;
 end

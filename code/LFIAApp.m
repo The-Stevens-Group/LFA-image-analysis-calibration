@@ -11,7 +11,7 @@ classdef LFIAApp < handle
     % Notes:
     % - This UI expects your pipeline helper functions (processLFIA, deskewStrips,
     % computeBlankLatent, computeTestlineLatent, detectTestlineMasks,
-    % standardizeTestlineMask, GP_heteroscadiscity, not_so_tight) to be on the MATLAB path.
+    % standardizeTestlineMask, GP_heteroscedasticity, not_so_tight) to be on the MATLAB path.
     % If they are not, uncomment the addpath lines in onRun_ to point to your project.
 
     properties (Access = private)
@@ -306,10 +306,10 @@ classdef LFIAApp < handle
 
                 %%%%%%%%%%%% must be supplied as user input %%%%%%%%%%%%
                 [alpha_error, beta_error, export_path, figure_name, ...
-                    units_figure, w, h, export_format, resolution, conc_unit] = user_input();
+                       units_figure, w, h, export_format, resolution, conc_unit, overlay_LDR] = user_input();
                 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
-                [y_hat, CI, theta_main_hat, theta_aux_hat, var_total] = GP_heteroscadiscity(log10(self.x(~ghostFlags)+1), testInt(~ghostFlags), kernel, xx,alpha_error);
+                [y_hat, CI, theta_main_hat, theta_aux_hat, var_total] = GP_heteroscedasticity(log10(self.x(~ghostFlags)+1), testInt(~ghostFlags), kernel, xx,alpha_error);
 
                 lower_bound = y_hat-CI;
                 upper_bound = y_hat+CI;
@@ -319,19 +319,78 @@ classdef LFIAApp < handle
                 LC = y_hat(1) + CI(1);
                 LoD = min(xx(LC<(y_hat - norminv(1-beta_error/2).*sqrt(var_total))));
                 
+                % Estimate Linear Dynamic Range (LDR)
+                [ldr_conc, ldr_x, idx_range, info_ldr] = estimate_LDR( ...
+                    xx, y_hat, var_total, ...
+                    'Monotone', true, ...
+                    'Smooth', 0);   % optional
 
                 % Plot
+                % --- Colorblind-safe palette & styles ---
+                col.blue   = [0 0.447 0.741];     % calibration points
+                col.red    = [0.850 0.325 0.098]; % GP mean (keep red)  ← set to col.teal if you prefer
+                col.teal   = [0 0.620 0.451];     % (alt GP mean)
+                col.gray   = [0.55 0.55 0.55];    % LC
+                col.black  = [0.10 0.10 0.10];    % LoD
+                col.ldrFill= [0.86 0.94 0.86];    % LDR fill
+                col.ldrEdge= [0.10 0.50 0.10];    % LDR edge lines
+                
+                MS = 6;         % marker size
+                LW = 1.8;       % main line width
+                LW_Thick = 2.6; % LoD emphasis
+                CIalpha = 0.15; % CI opacity
+                
+                gpColor = col.red; % or: gpColor = col.teal;
+
+
                 cla(self.PlotAxes);
                 hold(self.PlotAxes,'on');
 
-                plot(self.PlotAxes, log10(self.x(~ghostFlags)+1), testInt(~ghostFlags), 'o', 'MarkerFaceColor',[0.2 0.6 1], ...
-                    'MarkerEdgeColor','k', 'DisplayName','Calibration (used)');
+                plot(self.PlotAxes, log10(self.x(~ghostFlags)+1), testInt(~ghostFlags), 'o', ...
+                    'MarkerFaceColor', col.blue, 'MarkerEdgeColor','k', ...
+                    'MarkerSize', MS, 'LineWidth', 0.5, 'DisplayName','Calibration (used)');
+                
                 plot(self.PlotAxes, log10(self.x(ghostFlags)+1), testInt(ghostFlags), 's', 'MarkerFaceColor',[0.8 0.8 0.8], ...
                     'MarkerEdgeColor','k', 'DisplayName','Calibration (ghost)');
-                plot(self.PlotAxes, xx, y_hat, 'r-', 'LineWidth',1.5, 'DisplayName','GP mean');
+                
+                plot(self.PlotAxes, xx, y_hat,  '-', 'Color', gpColor, 'LineWidth', LW, 'DisplayName','GP mean');
 
                 fill(self.PlotAxes, [xx; flipud(xx)], [lower_bound; flipud(upper_bound)], ...
-                    'r', 'FaceAlpha', 0.1, 'EdgeColor', 'none', 'DisplayName',sprintf('%.1f%% CI', (1 - alpha_error)*100));
+                    gpColor, 'FaceAlpha', CIalpha, 'EdgeColor', 'none', ...
+                    'DisplayName', sprintf('%.1f%% CI', (1 - alpha_error)*100));
+
+                ax_lim = not_so_tight('Y', self.PlotAxes);
+
+               
+                line(self.PlotAxes, [ax_lim(1), ax_lim(2)], [LC, LC], ...
+                        'Color', col.gray, 'LineStyle', ':', 'LineWidth', 1.2, 'DisplayName','LC');
+
+                line(self.PlotAxes, [LoD, LoD], [ax_lim(3), ax_lim(4)], ...
+                        'Color', col.black, 'LineStyle','--', 'LineWidth', LW_Thick, 'DisplayName','LoD');
+
+                    
+                
+
+                % plot Linear Dynamic Range (LDR) if overlay_LDR == true
+                if overlay_LDR
+                   if exist('ldr_x','var') && all(isfinite(ldr_x))
+                        % shaded band (behind points/CI)
+                        hp = patch(self.PlotAxes, ...
+                            [ldr_x(1) ldr_x(2) ldr_x(2) ldr_x(1)], ...
+                            [ax_lim(3) ax_lim(3) ax_lim(4) ax_lim(4)], ...
+                            col.ldrFill, ...
+                            'FaceAlpha', 0.35, 'EdgeColor','none', 'DisplayName','LDR');
+                        uistack(hp,'bottom');
+                
+                        % end markers
+                        line(self.PlotAxes,[ldr_x(1) ldr_x(1)], [ax_lim(3) ax_lim(4)], ...
+                            'Color', col.ldrEdge, 'LineStyle','-', 'LineWidth', LW, 'HandleVisibility','off');
+                        line(self.PlotAxes,[ldr_x(2) ldr_x(2)], [ax_lim(3) ax_lim(4)], ...
+                            'Color', col.ldrEdge, 'LineStyle','-', 'LineWidth', LW, 'HandleVisibility','off');
+                   end
+                end
+
+                legend(self.PlotAxes, 'Location','northwest','Box','on');
 
                 hold(self.PlotAxes,'off');
                 grid(self.PlotAxes,'on'); 
@@ -342,20 +401,10 @@ classdef LFIAApp < handle
                 xlabel(self.PlotAxes,['Conc [', conc_unit, ']']);
                 setNiceLogTicks(self.PlotAxes, self.x(~ghostFlags));
                 ylabel(self.PlotAxes,'Intensity');
-                try
-                    ax_lim = not_so_tight('Y', self.PlotAxes);
-                    line(self.PlotAxes, [ax_lim(1), ax_lim(2)], [LC, LC], ...
-                        'Color','m','LineStyle','--','DisplayName','LC');
-
-                    line(self.PlotAxes, [LoD, LoD], [ax_lim(3), ax_lim(4)], ...
-                        'Color','k','LineStyle','--','DisplayName','LoD');
-
-                    legend(self.PlotAxes, 'Location','northwest','Box','on');
-                catch
                 end
 
 
-            end
+         
 
 
             self.onSelectFile_();

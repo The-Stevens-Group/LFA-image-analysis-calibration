@@ -1,5 +1,5 @@
 function [alpha_error, beta_error, export_path, figure_name, ...
-          units_figure, w, h, export_format, resolution, conc_unit] = user_input()
+          units_figure, w, h, export_format, resolution, conc_unit, overlay_LDR] = user_input()
 % USER_INPUT
 % Defines user-specified parameters for LFIA strip analysis and export.
 %
@@ -35,6 +35,10 @@ function [alpha_error, beta_error, export_path, figure_name, ...
     % Figure export format and resolution
     export_format = 'svg';  % 'svg' | 'png' | 'pdf' | etc.
     resolution    = 1200;   % DPI (numeric)
+
+    % overlay linear dynamic range (LDR) on the figure
+    overlay_LDR = true;
+
 
     % ---------- Ensure export folder exists ----------
     if ~exist(export_path, 'dir')

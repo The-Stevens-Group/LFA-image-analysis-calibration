@@ -8,8 +8,7 @@
 % enforces a longer aux-GP length-scale, and uses a soft-clamp + adaptive shrink on noise.
 %
 % USAGE:
-%   [y_hat, CI, theta_main_hat, theta_aux_hat, var_total] = ...
-%       GP_heteroscedasticity(x, y, kernel, x_test, alpha_error)
+%  [y_hat, CI, theta_main_hat, theta_aux_hat, var_total] = GP_heteroscedasticity(x, y, kernel, x_test, alpha_error)
 %
 % INPUTS:
 %   x                - N-by-D matrix of training inputs (D may be >=1)

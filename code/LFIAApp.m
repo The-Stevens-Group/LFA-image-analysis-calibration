@@ -323,7 +323,8 @@ classdef LFIAApp < handle
                 [ldr_conc, ldr_x, idx_range, info_ldr] = estimate_LDR( ...
                     xx, y_hat, var_total, ...
                     'Monotone', true, ...
-                    'Smooth', 0);   % optional
+                    'Smooth', 0, ...
+                    'LoD_x', LoD);
 
                 % Plot
                 % --- Colorblind-safe palette & styles ---
@@ -343,8 +344,9 @@ classdef LFIAApp < handle
                 gpColor = col.red; % or: gpColor = col.teal;
 
 
-                cla(self.PlotAxes);
-                hold(self.PlotAxes,'on');
+                cla(self.PlotAxes,'reset');
+                self.PlotAxes.NextPlot = 'add';
+                grid(self.PlotAxes,'on'); box(self.PlotAxes,'on');
 
                 plot(self.PlotAxes, log10(self.x(~ghostFlags)+1), testInt(~ghostFlags), 'o', ...
                     'MarkerFaceColor', col.blue, 'MarkerEdgeColor','k', ...
@@ -521,9 +523,11 @@ classdef LFIAApp < handle
             ext = lower(ext);
             switch ext
                 case {'.tif','.tiff'}
-                    t = Tiff(char(fpath),'r');
-                    I = t.read();
-                    t.close();
+%                     t = Tiff(char(fpath),'r');
+%                     I = t.read();
+%                     t.close();
+                    info = imfinfo(char(fpath));
+                    I = imread(char(fpath), 'Index', 1, 'Info', info);
                 otherwise
                     I = imread(char(fpath));
             end

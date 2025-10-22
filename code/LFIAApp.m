@@ -108,6 +108,9 @@ classdef LFIAApp < handle
         function buildUI_(self)
             % --- Figure ---
             self.UIFigure = uifigure('Name','LFIA Pipeline','Position',[60 60 1820 720]);
+            % flip the figure pointer to 'hand'
+            self.UIFigure.WindowButtonMotionFcn = @(src,evt) self.onPointerMove_(src,evt);
+            
             self.UIFigure.Color = [1 1 1];
 
             % --- Main Grid ---
@@ -393,16 +396,16 @@ classdef LFIAApp < handle
                 grid(self.PlotAxes,'on'); box(self.PlotAxes,'on');
 
                 % PLOT the blue markers and keep the handle
-                hUsed = plot(self.PlotAxes, log10(self.x(usedMask)+1), testInt(usedMask), 'o', ...
+                pnt_h = plot(self.PlotAxes, log10(self.x(usedMask)+1), testInt(usedMask), 'o', ...
                     'MarkerFaceColor', col.blue, 'MarkerEdgeColor','k', ...
                     'MarkerSize', MS, 'LineWidth', 0.5, 'DisplayName','Calibration (used)');
 
                 % Make only these markers clickable
-                set(hUsed, 'HitTest', 'on', 'PickableParts', 'all', ...
+                set(pnt_h, 'HitTest', 'on', 'PickableParts', 'all', ...
                     'ButtonDownFcn', @(src,evt) self.onCalibrationMarkerClick_(src, evt));
 
                 % Remember handle + mapping for the callback
-                self.CalibrationUsedLineHandle = hUsed;
+                self.CalibrationUsedLineHandle = pnt_h;
                 self.CalibrationUsedGlobalIdx  = usedGlobalIdx;
 
 
@@ -415,9 +418,10 @@ classdef LFIAApp < handle
                 
                 plot(self.PlotAxes, xx, y_hat,  '-', 'Color', gpColor, 'LineWidth', LW, 'DisplayName','GP mean');
 
-                fill(self.PlotAxes, [xx; flipud(xx)], [lower_bound; flipud(upper_bound)], ...
+                bnd_h = fill(self.PlotAxes, [xx; flipud(xx)], [lower_bound; flipud(upper_bound)], ...
                     gpColor, 'FaceAlpha', CIalpha, 'EdgeColor', 'none', ...
                     'DisplayName', sprintf('%.1f%% CI', (1 - alpha_error)*100));
+                uistack(bnd_h,'bottom');
 
                 ax_lim = not_so_tight('Y', self.PlotAxes);
 
@@ -481,7 +485,12 @@ classdef LFIAApp < handle
 
         end
 
-        function onSelectFile_(self)
+        function onSelectFile_(self, highlightGlobalIdx)
+
+            if nargin < 2
+                highlightGlobalIdx = [];
+            end
+
             % Display selected image in preview
             if isempty(self.FileList.Items)
                 return;
@@ -530,7 +539,13 @@ classdef LFIAApp < handle
                         for r = 1:size(BB0,1)
                             rectangle(self.ImageAxes, 'Position', BB0(r,:), ...
                                 'EdgeColor','y','LineWidth',1.2, 'HitTest','off');
-                        end
+
+                            if ~isempty(highlightGlobalIdx) && (idxs(r) == highlightGlobalIdx)
+                                rectangle(self.ImageAxes, 'Position', BB0(r,:), ...
+                                'EdgeColor','g','LineWidth',2.5, 'HitTest','off');
+                            end
+
+                        end                       
 
                         % cache for fast clicks
                         self.CurrentBB0  = BB0;
@@ -969,6 +984,93 @@ classdef LFIAApp < handle
 
         function onCalibrationMarkerClick_(self, src, event)
 
+            
+            try
+                % Basic guards
+                if isempty(self.CalibrationUsedLineHandle) || ~isvalid(self.CalibrationUsedLineHandle)
+                    return;
+                end
+
+                ax = ancestor(src, 'axes');  % should be self.PlotAxes
+                if isempty(ax) || ~isvalid(ax)
+                    return;
+                end
+                
+                % Click location in data units
+                pt = event.IntersectionPoint;
+                clickedX = pt(1);
+                clickedY = pt(2);
+
+                % All data of the plotted blue points
+                xData = src.XData(:);
+                yData = src.YData(:);
+
+                % Find nearest point in data space
+                d2 = (xData - clickedX).^2 + (yData - clickedY).^2;
+                [~, idxNearest] = min(d2);
+
+                % Map to global strip index (corresponds to RawStrips/BBoxes/FileIDs/etc.)
+                if isempty(self.CalibrationUsedGlobalIdx) 
+                    self.setStatus_('onCalibrationMarkerClick_: Missing Global Index for x');
+                    return;
+                end
+
+                if idxNearest > numel(self.CalibrationUsedGlobalIdx)
+                    self.setStatus_('onCalibrationMarkerClick_: idxNearest is larger than the available index');
+                    return;
+                end
+
+                selectedGlobalIdx = self.CalibrationUsedGlobalIdx(idxNearest);
+                
+                % Select the file and refresh the preview
+                selectedFileName = string(self.FileIDs{selectedGlobalIdx});
+
+                self.FileList.Value = selectedFileName;
+                self.onSelectFile_(selectedGlobalIdx);  % repaints rectangles for that image
+
+                %disp('xData:');
+                %disp(xData);
+
+                %disp('yData:');
+                %disp(yData);
+
+                %disp(idxNearest);
+                %disp(selectedGlobalIdx);
+
+
+            end
+
+        end
+
+        function onPointerMove_(self, src, ~)
+            % Default pointer
+            newPtr = 'arrow';
+
+            try
+                % What object is under the mouse right now?
+                obj = hittest(src);   % src is the UIFigure
+
+                % Only switch to hand if we’re over the clickable calibration markers
+                if ~isempty(self.CalibrationUsedLineHandle) && isvalid(self.CalibrationUsedLineHandle) && ~isempty(obj) && isvalid(obj)
+                    % Sometimes hittest gives the line itself, sometimes a child;
+                    % use ancestor check to be safe.
+                    hitLine = obj;
+                    if ~isa(hitLine, 'matlab.graphics.chart.primitive.Line')
+                        hitLine = ancestor(obj, 'matlab.graphics.chart.primitive.Line');
+                    end
+
+                    if isequal(hitLine, self.CalibrationUsedLineHandle)
+                        newPtr = 'hand';
+                    end
+                end
+            catch
+                % fall through with 'arrow'
+            end
+
+            % Avoid redundant property sets
+            if ~strcmp(src.Pointer, newPtr)
+                src.Pointer = newPtr;
+            end
         end
 
         function setBusy_(self, msg)
@@ -1024,6 +1126,8 @@ classdef LFIAApp < handle
                 xlabel(self.PlotAxes,'log10(x+1)'); ylabel(self.PlotAxes,'Intensity');
                 grid(self.PlotAxes,'on'); box(self.PlotAxes,'on');
             end
+
+            self.CalibrationUsedGlobalIdx = [];   % maps each blue point to global strip index
 
             % Status
             self.setStatus_('Cleared previous data.');

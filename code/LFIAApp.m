@@ -23,6 +23,7 @@ classdef LFIAApp < handle
         DataField matlab.ui.control.EditField
         BrowseButton matlab.ui.control.Button
         RunButton matlab.ui.control.Button
+        SettingsButton matlab.ui.control.Button
 
 
         % Header row (row 2): navigator hint + global status
@@ -57,6 +58,25 @@ classdef LFIAApp < handle
         ScoreMaps        cell = {}   % Mx1 cell, each 2D double score map (same size as strip)
         GhostFlags       logical = []% Mx1 logical vector: true => ghost strip
 
+        % User-configurable parameters for plotting
+        PlotParams struct = struct( ...
+            'alpha_error', 0.05, ...
+            'beta_error',  0.05, ...
+            'figure_name', 'Calibration', ...
+            'units_figure','centimeters', ...
+            'conc_unit', 'ng/mL', ...
+            'overlay_LDR', true ...
+        );
+
+        % Handles & indices for click-on-marker logic
+        CalibrationUsedLineHandle matlab.graphics.chart.primitive.Line = matlab.graphics.chart.primitive.Line.empty
+        CalibrationUsedGlobalIdx double = []   % maps each blue point to global strip index
+
+            %'export_path', fullfile(pwd, 'export'), ...
+            %'w', 15, ...
+            %'h', 7, ...
+            %'export_format','svg', ...
+            %'resolution', 1200, ...
 
         % Paths (initialized later)
         projectRoot string
@@ -105,9 +125,9 @@ classdef LFIAApp < handle
             self.ControlPanel.FontWeight = 'bold';
             self.ControlPanel.BackgroundColor = [1 1 1];
 
-            g = uigridlayout(self.ControlPanel,[1 4]);
+            g = uigridlayout(self.ControlPanel,[1 5]);
             g.RowHeight = {30};
-            g.ColumnWidth = {90, '1x', 120, 140};
+            g.ColumnWidth = {90, '1x', 120, 140, 140};
             g.Padding = [10 10 10 10]; g.RowSpacing = 8; g.ColumnSpacing = 8;
 
 
@@ -127,6 +147,10 @@ classdef LFIAApp < handle
             self.RunButton = uibutton(g,'Text','Run Pipeline','ButtonPushedFcn',@(s,e) self.onRun_());
             self.RunButton.Layout.Row = 1; self.RunButton.Layout.Column = 4;
             self.RunButton.FontWeight = 'bold';
+
+            self.SettingsButton = uibutton(g, 'Text','Plot Settings...', 'ButtonPushedFcn', @(s,e) self.onConfig_());
+            self.SettingsButton.Layout.Row = 1;
+            self.SettingsButton.Layout.Column = 5;
 
 
             % --- Header row (row 2) ---
@@ -174,6 +198,8 @@ classdef LFIAApp < handle
             title(self.PlotAxes,'Final fit / confidence');
             xlabel(self.PlotAxes,'log10(x+1)'); ylabel(self.PlotAxes,'Intensity');
             grid(self.PlotAxes,'on'); box(self.PlotAxes,'on');
+
+
         end
 
         function onBrowse_(self)
@@ -305,9 +331,22 @@ classdef LFIAApp < handle
                 kernel = @(xi,xj,theta) theta(2)^2 * exp(-0.5 * (xi - xj').^2 / theta(1)^2);
 
                 %%%%%%%%%%%% must be supplied as user input %%%%%%%%%%%%
-                [alpha_error, beta_error, export_path, figure_name, ...
-                       units_figure, w, h, export_format, resolution, conc_unit, overlay_LDR] = user_input();
+                %[alpha_error, beta_error, export_path, figure_name, ...
+                       %units_figure, w, h, export_format, resolution, conc_unit, overlay_LDR] = user_input();
                 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+                % -------- Use user-configurable params from self.PlotParams --------
+                p = self.PlotParams;
+                alpha_error   = p.alpha_error;
+                beta_error    = p.beta_error;
+                %export_path   = p.export_path;
+                figure_name   = p.figure_name;
+                units_figure  = p.units_figure;
+                %w             = p.w;
+                %h             = p.h;
+                %export_format = p.export_format;
+                %resolution    = p.resolution;
+                conc_unit     = p.conc_unit;
+                overlay_LDR   = p.overlay_LDR;
 
                 [y_hat, CI, theta_main_hat, theta_aux_hat, var_total] = GP_heteroscedasticity(log10(self.x(~ghostFlags)+1), testInt(~ghostFlags), kernel, xx,alpha_error);
 
@@ -343,14 +382,33 @@ classdef LFIAApp < handle
                 
                 gpColor = col.red; % or: gpColor = col.teal;
 
+                % Build mask/index mapping once
+                usedMask = ~ghostFlags;                      % logical mask for "used" points
+                usedGlobalIdx = find(usedMask);             % map into global strip indices
+
+
 
                 cla(self.PlotAxes,'reset');
                 self.PlotAxes.NextPlot = 'add';
                 grid(self.PlotAxes,'on'); box(self.PlotAxes,'on');
 
-                plot(self.PlotAxes, log10(self.x(~ghostFlags)+1), testInt(~ghostFlags), 'o', ...
+                % PLOT the blue markers and keep the handle
+                hUsed = plot(self.PlotAxes, log10(self.x(usedMask)+1), testInt(usedMask), 'o', ...
                     'MarkerFaceColor', col.blue, 'MarkerEdgeColor','k', ...
                     'MarkerSize', MS, 'LineWidth', 0.5, 'DisplayName','Calibration (used)');
+
+                % Make only these markers clickable
+                set(hUsed, 'HitTest', 'on', 'PickableParts', 'all', ...
+                    'ButtonDownFcn', @(src,evt) self.onCalibrationMarkerClick_(src, evt));
+
+                % Remember handle + mapping for the callback
+                self.CalibrationUsedLineHandle = hUsed;
+                self.CalibrationUsedGlobalIdx  = usedGlobalIdx;
+
+
+                %plot(self.PlotAxes, log10(self.x(~ghostFlags)+1), testInt(~ghostFlags), 'o', ...
+                    %'MarkerFaceColor', col.blue, 'MarkerEdgeColor','k', ...
+                    %'MarkerSize', MS, 'LineWidth', 0.5, 'DisplayName','Calibration (used)');
                 
                 plot(self.PlotAxes, log10(self.x(ghostFlags)+1), testInt(ghostFlags), 's', 'MarkerFaceColor',[0.8 0.8 0.8], ...
                     'MarkerEdgeColor','k', 'DisplayName','Calibration (ghost)');
@@ -399,11 +457,16 @@ classdef LFIAApp < handle
                 box(self.PlotAxes,'on'); 
                 axis(self.PlotAxes,'square');
 
-                title(self.PlotAxes,'GP fit with confidence interval');
+                if isempty(figure_name)
+                    title(self.PlotAxes, 'GP fit with confidence interval');
+                else
+                    title(self.PlotAxes, [figure_name, ': GP fit with confidence interval']);
+                end
                 xlabel(self.PlotAxes,['Conc [', conc_unit, ']']);
                 setNiceLogTicks(self.PlotAxes, self.x(~ghostFlags));
                 ylabel(self.PlotAxes,'Intensity');
-                end
+
+            end
 
 
          
@@ -720,6 +783,7 @@ classdef LFIAApp < handle
 
         end
 
+
         function onImageClickSimple_(self, ~, ~)
             % Open the rotated strip that corresponds to the currently previewed file
             try
@@ -759,8 +823,152 @@ classdef LFIAApp < handle
                 self.setStatus_(sprintf('Click error: %s', ME.message));
 
             end
-
             
+        end
+
+        function onConfig_(self)
+
+            mainPos = self.UIFigure.Position;
+
+            % Desired size of the new dialog
+            dlgWidth = 400;
+            dlgHeight = 340;
+
+            dlgX = mainPos(1) + mainPos(3) - dlgWidth - 20;
+            dlgY = mainPos(2) + (mainPos(4) - dlgHeight)/2;
+
+            % Modal dialog to edit self.PlotParams
+            dlg = uifigure('Name', 'GP Plot Settings', ...
+               'Position', [dlgX dlgY dlgWidth dlgHeight], ...
+               'WindowStyle', 'modal', 'Resize', 'off');
+
+
+            gl = uigridlayout(dlg,[8 3]);
+            gl.RowHeight    = repmat({32},1,12);
+            gl.ColumnWidth  = {'1x', 10, 90};
+            gl.Padding      = [12 12 12 12];
+            gl.RowSpacing   = 8; gl.ColumnSpacing = 8;
+
+            p = self.PlotParams;  % current values
+
+            % --- Row helpers ---
+            function [lbl,ctrl] = addText(row, txt, val)
+                lbl = uilabel(gl,'Text',txt); lbl.Layout.Row=row; lbl.Layout.Column=[1 2];
+                % Center text alignment
+                lbl.HorizontalAlignment = 'center';   % left | center | right
+                lbl.VerticalAlignment   = 'center';   % top | center | bottom
+
+                ctrl = uieditfield(gl,'text','Value',char(string(val)));
+                ctrl.Layout.Row=row; ctrl.Layout.Column=[3];
+                ctrl.HorizontalAlignment='right';
+            end
+
+            function [lbl,ctrl] = addNum(row, txt, val)
+                lbl = uilabel(gl,'Text',txt); lbl.Layout.Row=row; lbl.Layout.Column=[1 2];
+                lbl.HorizontalAlignment = 'center';   % left | center | right
+                lbl.VerticalAlignment   = 'center';   % top | center | bottom
+
+                ctrl = uieditfield(gl,'numeric','Value',val);
+                ctrl.Layout.Row=row; ctrl.Layout.Column=[3];
+                ctrl.HorizontalAlignment='right';
+            end
+
+            function [lbl,ctrl] = addDrop(row, txt, items, val)
+                lbl = uilabel(gl,'Text',txt); lbl.Layout.Row=row; lbl.Layout.Column=[1 2];
+                lbl.HorizontalAlignment = 'center';   % left | center | right
+                lbl.VerticalAlignment   = 'center';   % top | center | bottom
+
+                ctrl = uidropdown(gl,'Items',items,'Value',val);
+                ctrl.Layout.Row=row; ctrl.Layout.Column=[3];
+            end
+                        
+            function [lbl, ctrl] = addCheck(row, txt, val)
+                % Label (center its text)
+                lbl = uilabel(gl, 'Text', txt, ...
+                    'HorizontalAlignment', 'center', ...  % left | center | right
+                    'VerticalAlignment',   'center');     % top  | center | bottom
+                lbl.Layout.Row    = row;
+                lbl.Layout.Column = 1;    % or [1 2] if you want it to span two columns
+
+                % Holder panel in column 3 (no border, fills the cell)
+                holder = uipanel(gl, 'BorderType', 'none');
+                holder.Layout.Row    = row;
+                holder.Layout.Column = 3;
+
+                % Inner 3×3 grid to center contents
+                inner = uigridlayout(holder, [3 3]);
+                inner.RowHeight     = {'1x','fit','1x'};
+                inner.ColumnWidth   = {'1x','fit','1x'};
+                inner.Padding       = [0 0 0 0];
+                inner.RowSpacing    = 0;
+                inner.ColumnSpacing = 0;
+
+                % The checkbox itself (no text); place it in the middle cell
+                ctrl = uicheckbox(inner, 'Text', '', 'Value', logical(val));
+                ctrl.Layout.Row    = 2;
+                ctrl.Layout.Column = 2;
+            end
+            
+            
+            % --- Fields ---
+            [~, alphaEd ] = addNum(1, 'Significance level for CI (e.g., 0.05 → 95% CI)', p.alpha_error);
+            [~, betaEd  ] = addNum(2, 'Significance level for LoD (e.g., 0.05)', p.beta_error);
+            [~, concEd  ] = addText(3, 'Concentration unit', p.conc_unit);
+            [~, unitsDd ] = addDrop(4, 'Figure units', {'centimeters','inches','pixels'}, p.units_figure);
+            [~, nameEd  ] = addText(5, 'Figure base name', p.figure_name);
+            [~, ldrCb   ] = addCheck(6,'  Overlay LDR ', p.overlay_LDR);
+
+            note = uilabel(gl, ...
+                'Text', 'Changes to these settings require rerunning the pipeline to take effect.', ...
+                'HorizontalAlignment','center', ...
+                'WordWrap','on', ...
+                'FontAngle','italic');
+
+            % gentle “note” styling
+            note.BackgroundColor = [1.00 0.97 0.85];   % light warm yellow
+            note.FontColor       = [0.40 0.30 0.00];   % dark amber
+            note.Layout.Row      = 7;
+            note.Layout.Column   = [1 3];
+
+            % Buttons row
+            btnSave = uibutton(gl,'Text','Save & Exit','ButtonPushedFcn', @(~,~) onSave(), 'FontWeight', 'bold');
+            btnSave.Layout.Row=8; btnSave.Layout.Column=1;
+            btnCancel = uibutton(gl,'Text','Cancel','ButtonPushedFcn', @(~,~) delete(dlg));
+            btnCancel.Layout.Row=8; btnCancel.Layout.Column=3;
+
+
+            function onSave()
+                % Read & validate
+                a = alphaEd.Value;  
+                b = betaEd.Value;
+
+                if ~isscalar(a) || a<=0 || a>=1
+                    uialert(dlg,'Significance level for CI must be in (0,1).','Invalid value'); return;
+                end
+                if ~isscalar(b) || b<=0 || b>=1
+                    uialert(dlg,'Significance level for LoD must be in (0,1).','Invalid value'); return;
+                end
+
+                % Commit
+                self.PlotParams = struct( ...
+                    'alpha_error', a, ...
+                    'beta_error',  b, ...
+                    'units_figure', unitsDd.Value, ...
+                    'figure_name', nameEd.Value, ...
+                    'conc_unit', concEd.Value, ...
+                    'overlay_LDR', logical(ldrCb.Value) ...
+                );
+
+                % Let user know
+                self.setStatus_('Settings saved.');
+                delete(dlg);
+
+            end
+
+        end
+
+        function onCalibrationMarkerClick_(self, src, event)
+
         end
 
         function setBusy_(self, msg)

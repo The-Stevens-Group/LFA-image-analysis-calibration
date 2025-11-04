@@ -50,6 +50,8 @@ classdef LFIAApp < handle
         CurrentBB0 double = []     % mapped bboxes for the currently previewed file
         CurrentIdxs double = []    % global indices for those boxes (into RawStrips/BBoxes)
 
+        TestInt double = []  
+
         % Interactivity helpers for strip clicking
         RotatedStrips
         StripMasks
@@ -70,13 +72,23 @@ classdef LFIAApp < handle
 
         % Handles & indices for click-on-marker logic
         CalibrationUsedLineHandle matlab.graphics.chart.primitive.Line = matlab.graphics.chart.primitive.Line.empty
-        CalibrationUsedGlobalIdx double = []   % maps each blue point to global strip index
+        CalibrationGhostLineHandle matlab.graphics.chart.primitive.Line = matlab.graphics.chart.primitive.Line.empty
 
             %'export_path', fullfile(pwd, 'export'), ...
             %'w', 15, ...
             %'h', 7, ...
             %'export_format','svg', ...
             %'resolution', 1200, ...
+
+        % --- For right-click context menu on calibration markers ---
+        CalContextMenu matlab.ui.container.ContextMenu
+        MenuMarkGhost  matlab.ui.container.Menu
+        MenuUnmark     matlab.ui.container.Menu
+
+        % Last-picked point (resolved at menu-open or left-click)
+        LastClickedCalIdx   double = []   % index within USED (blue) points
+        LastClickedGlobalIx double = []   % global strip index
+
 
         % Paths (initialized later)
         projectRoot string
@@ -324,6 +336,9 @@ classdef LFIAApp < handle
                         testInt(i) = mean( S(M) );
                     end
                 end
+
+                % Cache it for later repaints
+                self.TestInt = testInt;
                 
 
                 % GP fit
@@ -406,7 +421,26 @@ classdef LFIAApp < handle
 
                 % Remember handle + mapping for the callback
                 self.CalibrationUsedLineHandle = pnt_h;
-                self.CalibrationUsedGlobalIdx  = usedGlobalIdx;
+                %self.CalibrationUsedGlobalIdx  = usedGlobalIdx;
+                pnt_h.UserData = struct('globalIdx', usedGlobalIdx);
+
+
+                % ---- Right-click context menu for USED (blue) points ----
+                if isempty(self.CalContextMenu) || ~isvalid(self.CalContextMenu)
+                    self.CalContextMenu = uicontextmenu(self.UIFigure, 'Tag','CalibContext');
+
+                    self.MenuMarkGhost = uimenu(self.CalContextMenu, ...
+                        'Text','Mark as outlier', ...
+                        'MenuSelectedFcn', @(~,~) self.applyGhostFlagFromLastPick_(true));
+
+                    self.MenuUnmark = uimenu(self.CalContextMenu, ...
+                        'Text','Unmark outlier', ...
+                        'MenuSelectedFcn', @(~,~) self.applyGhostFlagFromLastPick_(false));
+
+                end
+
+                % Attach the menu to the BLUE markers line
+                self.CalibrationUsedLineHandle.UIContextMenu = self.CalContextMenu;
 
 
                 %plot(self.PlotAxes, log10(self.x(~ghostFlags)+1), testInt(~ghostFlags), 'o', ...
@@ -983,7 +1017,6 @@ classdef LFIAApp < handle
         end
 
         function onCalibrationMarkerClick_(self, src, event)
-
             
             try
                 % Basic guards
@@ -1010,36 +1043,179 @@ classdef LFIAApp < handle
                 [~, idxNearest] = min(d2);
 
                 % Map to global strip index (corresponds to RawStrips/BBoxes/FileIDs/etc.)
-                if isempty(self.CalibrationUsedGlobalIdx) 
-                    self.setStatus_('onCalibrationMarkerClick_: Missing Global Index for x');
+                %if isempty(self.CalibrationUsedGlobalIdx) 
+                    %self.setStatus_('onCalibrationMarkerClick_: Missing Global Index for x');
+                    %return;
+                %end
+
+                %if idxNearest > numel(self.CalibrationUsedGlobalIdx)
+                    %self.setStatus_('onCalibrationMarkerClick_: idxNearest is larger than the available index');
+                    %return;
+                %end
+
+                mapIdx = [];
+                if isstruct(src.UserData) && isfield(src.UserData,'globalIdx')
+                    mapIdx = src.UserData.globalIdx;            % per-series mapping
+                end
+
+                                
+                if isempty(mapIdx) || idxNearest > numel(mapIdx)
+                    self.setStatus_('Click mapping error: series index out of range.');
                     return;
                 end
 
-                if idxNearest > numel(self.CalibrationUsedGlobalIdx)
-                    self.setStatus_('onCalibrationMarkerClick_: idxNearest is larger than the available index');
-                    return;
-                end
-
-                selectedGlobalIdx = self.CalibrationUsedGlobalIdx(idxNearest);
+                %selectedGlobalIdx = self.CalibrationUsedGlobalIdx(idxNearest);
+                selectedGlobalIdx = mapIdx(idxNearest);
                 
                 % Select the file and refresh the preview
                 selectedFileName = string(self.FileIDs{selectedGlobalIdx});
-
                 self.FileList.Value = selectedFileName;
+
                 self.onSelectFile_(selectedGlobalIdx);  % repaints rectangles for that image
 
-                %disp('xData:');
-                %disp(xData);
 
-                %disp('yData:');
-                %disp(yData);
+                % Specifically to handle right click
+                self.LastClickedCalIdx   = idxNearest;
+                self.LastClickedGlobalIx = selectedGlobalIdx;
 
-                %disp(idxNearest);
-                %disp(selectedGlobalIdx);
+                % Check click type: left/right/double
+                clickType = self.UIFigure.SelectionType;
 
+                % Only do the following when it is right click, because
+                % it will then handled in applyGhostFlagFromLastPick_
+                if strcmp(clickType, 'alt')
+
+                    isGhost = false;
+                    if ~isempty(self.GhostFlags) && numel(self.GhostFlags) >= selectedGlobalIdx
+                        isGhost = logical(self.GhostFlags(selectedGlobalIdx));
+                        disp("Right clicked on strip " + num2str(selectedGlobalIdx) + ...
+                             ", it is outlier? " + string(isGhost))
+                    end
+                    %if ~isempty(self.MenuMarkGhost) && isvalid(self.MenuMarkGhost)
+                        %self.MenuMarkGhost.Enable = matlab.lang.OnOffSwitchState(~isGhost);
+                    %end
+                    %if ~isempty(self.MenuUnmark) && isvalid(self.MenuUnmark)
+                        %self.MenuUnmark.Enable = matlab.lang.OnOffSwitchState(isGhost);
+                    %end
+                end
 
             end
 
+        end
+
+        function applyGhostFlagFromLastPick_(self, tf)
+            if isempty(self.LastClickedGlobalIx)
+                disp("Error: empty self.LastClickedGlobalIx");
+                return; 
+            end
+            self.applyGhostFlag_(self.LastClickedGlobalIx, tf);
+        end
+
+        function applyGhostFlag_(self, globalIdx, tf)
+
+            if ~(isscalar(globalIdx) && globalIdx >= 1 && isfinite(globalIdx))
+                disp("Error: globalIdx in applyGhostFlag_()");
+                return; 
+            end
+
+            %globalIdx = floor(globalIdx);
+            % Ensure GhostFlags exists/long enough
+            nNeeded = max(globalIdx, numel(self.GhostFlags));
+            if isempty(self.GhostFlags)
+                self.GhostFlags = false(nNeeded,1);
+            elseif numel(self.GhostFlags) < nNeeded
+                self.GhostFlags(end+1:nNeeded,1) = false;
+            end
+
+            % Set flag
+            self.GhostFlags(globalIdx) = logical(tf);
+
+            % Repaint only the calibration points (blue used vs grey ghost)
+            self.refreshCalibrationPoints_();
+            
+            % Reattach context menu to the (possibly recreated) blue series
+            if ~isempty(self.CalibrationUsedLineHandle) && isvalid(self.CalibrationUsedLineHandle) ...
+                && ~isempty(self.CalContextMenu) && isvalid(self.CalContextMenu)
+                self.CalibrationUsedLineHandle.UIContextMenu = self.CalContextMenu;
+            end
+
+            % Status
+            if tf
+                disp("Applying outlier for the strip "+ num2str(globalIdx))
+                tmp_str = 'OUTLIER';
+            else
+                disp("Unmark outlier for the strip "+ num2str(globalIdx))
+                tmp_str = 'IN USE';
+            end
+            self.setStatus_(sprintf('Strip %d → %s', globalIdx, tmp_str));
+        end
+
+
+        function refreshCalibrationPoints_(self)
+            ax = self.PlotAxes;
+            if isempty(ax) || ~isvalid(ax) || isempty(self.x), return; end
+
+            % Remove previous point layers (keep GP/CI/LDR etc.)
+            delete(findall(ax,'Type','line','-and','DisplayName','Calibration (used)'));
+            delete(findall(ax,'Type','line','-and','DisplayName','Calibration (outlier)'));
+
+            % Build masks: copies the “ghost flag” information from the object property self.GhostFlags 
+            % into the local gf vector (making sure not to exceed the number of x values).
+            N  = numel(self.x);
+            gf = false(N,1);% Initializes a logical column vector of length N, all set to false.
+
+            if ~isempty(self.GhostFlags)
+                gf(1:min(N,numel(self.GhostFlags))) = logical(self.GhostFlags(1:min(N,numel(self.GhostFlags))));
+            end
+            %isfinite(self.x(:)) ensures only finite (non-NaN, non-Inf) values are considered.
+            usedMask  = ~gf & isfinite(self.x(:));% points not marked as ghosts (~gf) and finite.
+            ghostMask =  gf & isfinite(self.x(:));% points marked as ghosts (gf) and finite.
+
+            % y-values for scatter (reuse the intensity calc)
+            y_used  = self.TestInt(usedMask);
+            y_ghost = self.TestInt(ghostMask);
+
+            % Plot
+            col.blue = [0 0.447 0.741];
+            hold(ax,'on');
+
+            usedIdxs = find(usedMask); % It finds the indices of all elements that are true
+
+            % USED (blue circles) — clickable
+            pnt_h = plot(ax, log10(self.x(usedMask)+1), y_used, 'o', ...
+                'MarkerFaceColor', col.blue, 'MarkerEdgeColor','k', ...
+                'MarkerSize', 6, 'LineWidth', 0.5, 'DisplayName','Calibration (used)');
+
+            set(pnt_h, 'HitTest','on','PickableParts','all', ...
+                'ButtonDownFcn', @(s,e) self.onCalibrationMarkerClick_(s,e), ...
+                'UIContextMenu', self.CalContextMenu);
+
+            self.CalibrationUsedLineHandle = pnt_h;
+            %self.CalibrationUsedGlobalIdx  = find(usedMask);
+
+            if ~isempty(usedIdxs)
+                pnt_h.UserData = struct('globalIdx', usedIdxs);
+            end
+
+            % GHOST (grey squares) — clickable too
+            ghostIdxs = find(ghostMask);
+            pntg_h = plot(ax, log10(self.x(ghostMask)+1), y_ghost, 's', ...
+                'MarkerFaceColor',[0.8 0.8 0.8], 'MarkerEdgeColor','k', ...
+                'MarkerSize', 6, 'LineWidth', 0.5, 'DisplayName','Calibration (outlier)');
+
+            % Make them clickable & share same callback
+            set(pntg_h, 'HitTest','on','PickableParts','all', ...
+                'ButtonDownFcn', @(s,e) self.onCalibrationMarkerClick_(s,e), ...
+                'UIContextMenu', self.CalContextMenu);  % right-click context menu too
+
+            self.CalibrationGhostLineHandle = pntg_h;
+
+            if ~isempty(ghostIdxs)
+                pntg_h.UserData = struct('globalIdx', ghostIdxs);
+            end
+
+            legend(ax, 'Location','northwest','Box','on');
+            hold(ax,'off');
         end
 
         function onPointerMove_(self, src, ~)
@@ -1047,31 +1223,44 @@ classdef LFIAApp < handle
             newPtr = 'arrow';
 
             try
-                % What object is under the mouse right now?
-                obj = hittest(src);   % src is the UIFigure
+                obj = hittest(src);   % graphics object under the cursor
+                if isempty(obj) || ~isvalid(obj)
+                    src.Pointer = newPtr;
+                    return;
+                end
 
-                % Only switch to hand if we’re over the clickable calibration markers
-                if ~isempty(self.CalibrationUsedLineHandle) && isvalid(self.CalibrationUsedLineHandle) && ~isempty(obj) && isvalid(obj)
-                    % Sometimes hittest gives the line itself, sometimes a child;
-                    % use ancestor check to be safe.
-                    hitLine = obj;
-                    if ~isa(hitLine, 'matlab.graphics.chart.primitive.Line')
-                        hitLine = ancestor(obj, 'matlab.graphics.chart.primitive.Line');
-                    end
+                 % --- 1) Hover over calibration markers (blue or grey)
+                overMarker = false;
+                ln = ancestor(obj, 'matlab.graphics.chart.primitive.Line');
 
-                    if isequal(hitLine, self.CalibrationUsedLineHandle)
-                        newPtr = 'hand';
+                if ~isempty(ln) && isvalid(ln)
+                    if ( ~isempty(self.CalibrationUsedLineHandle)  && isvalid(self.CalibrationUsedLineHandle)  && isequal(ln, self.CalibrationUsedLineHandle) ) || ...
+                    ( ~isempty(self.CalibrationGhostLineHandle) && isvalid(self.CalibrationGhostLineHandle) && isequal(ln, self.CalibrationGhostLineHandle) )
+                        overMarker = true;
                     end
                 end
+
+                % --- 2) Hover over image with active boxes
+                overImage = isequal(ancestor(obj,'matlab.ui.control.UIAxes'), self.ImageAxes);
+                hasBoxes  = (~isempty(self.CurrentBB0) && size(self.CurrentBB0,1) > 0) || ...
+                            ~isempty(findall(self.ImageAxes,'Type','rectangle'));
+                
+                % --- 3) Choose cursor
+                if overMarker || (overImage && hasBoxes)
+                    newPtr = 'hand';
+                end
+
+
             catch
-                % fall through with 'arrow'
+                % swallow any runtime hit test errors
             end
 
-            % Avoid redundant property sets
             if ~strcmp(src.Pointer, newPtr)
                 src.Pointer = newPtr;
             end
+
         end
+
 
         function setBusy_(self, msg)
             if nargin < 2 || isempty(msg); msg = 'Working...'; end
@@ -1108,6 +1297,8 @@ classdef LFIAApp < handle
             self.CurrentBB0    = [];
             self.CurrentIdxs   = [];
 
+            self.TestInt = [];
+
             % File navigation
             self.ImageFiles    = strings(0,1);
             self.FileList.Items = {};
@@ -1127,7 +1318,11 @@ classdef LFIAApp < handle
                 grid(self.PlotAxes,'on'); box(self.PlotAxes,'on');
             end
 
-            self.CalibrationUsedGlobalIdx = [];   % maps each blue point to global strip index
+            %self.CalibrationUsedGlobalIdx = [];   % maps each blue point to global strip index
+            
+            % Last-picked point in the plot(resolved at menu-open or left-click)
+            self.LastClickedCalIdx = [];
+            self.LastClickedGlobalIx = [] ;
 
             % Status
             self.setStatus_('Cleared previous data.');

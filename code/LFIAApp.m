@@ -410,7 +410,7 @@ classdef LFIAApp < handle
                 beta_error    = p.beta_error;
                 %export_path   = p.export_path;
                 figure_name   = p.figure_name;
-                units_figure  = p.units_figure;
+                %units_figure  = p.units_figure;
                 %w             = p.w;
                 %h             = p.h;
                 %export_format = p.export_format;
@@ -433,9 +433,13 @@ classdef LFIAApp < handle
                 ghostMaskAllFinite  = ghostMaskAll & isfinite(self.TestInt(:));
                 ghostIdxsFinite     = find(ghostMaskAllFinite);
 
+                disp("HGot here at all")
+
 
                 [y_hat, CI, theta_main_hat, theta_aux_hat, var_total] = GP_heteroscedasticity( ...
                     log10(self.x(usedMask)+1), self.TestInt(usedMask), kernel, xx, alpha_error);
+
+                    disp("HGot here at all2")
 
                 lower_bound = y_hat-CI;
                 upper_bound = y_hat+CI;

@@ -24,6 +24,7 @@ classdef LFIAApp < handle
         BrowseButton matlab.ui.control.Button
         RunButton matlab.ui.control.Button
         SettingsButton matlab.ui.control.Button
+        ExportButton matlab.ui.control.Button
 
 
         % Header row (row 2): navigator hint + global status
@@ -65,9 +66,16 @@ classdef LFIAApp < handle
             'alpha_error', 0.05, ...
             'beta_error',  0.05, ...
             'figure_name', 'Calibration', ...
-            'units_figure','centimeters', ...
             'conc_unit', 'ng/mL', ...
             'overlay_LDR', true ...
+        );
+
+        ExportParams struct = struct( ...
+            'units_figure','centimeters', ...
+            'def_w', 15, ...
+            'def_h', 7, ...
+            'export_format', 'svg', ...
+            'resolution',  1200 ...
         );
 
         % Handles & indices for click-on-marker logic
@@ -94,6 +102,9 @@ classdef LFIAApp < handle
         projectRoot string
         codePath string
         fnPath string
+
+        % Hack variables:
+        ldrEdgeColor = [0.10 0.50 0.10];
     end
 
     % ---------- Public constructor ----------
@@ -140,9 +151,9 @@ classdef LFIAApp < handle
             self.ControlPanel.FontWeight = 'bold';
             self.ControlPanel.BackgroundColor = [1 1 1];
 
-            g = uigridlayout(self.ControlPanel,[1 5]);
+            g = uigridlayout(self.ControlPanel,[1 6]);
             g.RowHeight = {30};
-            g.ColumnWidth = {90, '1x', 120, 140, 140};
+            g.ColumnWidth = {90, '1x', 120, 140, 140, 140};
             g.Padding = [10 10 10 10]; g.RowSpacing = 8; g.ColumnSpacing = 8;
 
 
@@ -166,6 +177,11 @@ classdef LFIAApp < handle
             self.SettingsButton = uibutton(g, 'Text','Plot Settings...', 'ButtonPushedFcn', @(s,e) self.onConfig_());
             self.SettingsButton.Layout.Row = 1;
             self.SettingsButton.Layout.Column = 5;
+
+            self.ExportButton = uibutton(g,'Text','Export Plots','ButtonPushedFcn',@(s,e) self.onExportPlots_());
+            self.ExportButton.Layout.Row = 1; self.ExportButton.Layout.Column = 6;
+            self.ExportButton.IconAlignment = 'left';
+%self.ExportButton.Enable = 'off';
 
 
             % --- Header row (row 2) ---
@@ -391,7 +407,8 @@ classdef LFIAApp < handle
                 col.gray   = [0.55 0.55 0.55];    % LC
                 col.black  = [0.10 0.10 0.10];    % LoD
                 col.ldrFill= [0.86 0.94 0.86];    % LDR fill
-                col.ldrEdge= [0.10 0.50 0.10];    % LDR edge lines
+                col.ldrEdge= self.ldrEdgeColor;  
+                %col.ldrEdge= [0.10 0.50 0.10];    % LDR edge lines
                 
                 MS = 6;         % marker size
                 LW = 1.8;       % main line width
@@ -507,14 +524,13 @@ classdef LFIAApp < handle
             end
 
 
-         
-
-
             self.onSelectFile_();
             uiconfirm(self.UIFigure, 'Processing complete!', 'Done', ...
                         'Options', {'OK'}, ...
                         'DefaultOption', 'OK', ...
                         'Icon', 'success');
+
+            self.ExportButton.Enable = 'on';
             self.setReady_('Status: Ready.');
 
         end
@@ -881,7 +897,7 @@ classdef LFIAApp < handle
 
             % Desired size of the new dialog
             dlgWidth = 400;
-            dlgHeight = 340;
+            dlgHeight = 300;
 
             dlgX = mainPos(1) + mainPos(3) - dlgWidth - 20;
             dlgY = mainPos(2) + (mainPos(4) - dlgHeight)/2;
@@ -892,7 +908,7 @@ classdef LFIAApp < handle
                'WindowStyle', 'modal', 'Resize', 'off');
 
 
-            gl = uigridlayout(dlg,[8 3]);
+            gl = uigridlayout(dlg,[7 3]);
             gl.RowHeight    = repmat({32},1,12);
             gl.ColumnWidth  = {'1x', 10, 90};
             gl.Padding      = [12 12 12 12];
@@ -960,12 +976,12 @@ classdef LFIAApp < handle
             
             
             % --- Fields ---
-            [~, alphaEd ] = addNum(1, 'Significance level for CI (e.g., 0.05 → 95% CI)', p.alpha_error);
-            [~, betaEd  ] = addNum(2, 'Significance level for LoD (e.g., 0.05)', p.beta_error);
+            [~, alphaEd ] = addNum(1, 'Alpha error (e.g., 0.05 → 0.95 CI)', p.alpha_error);
+            [~, betaEd  ] = addNum(2, 'Beta error (e.g., 0.05)', p.beta_error);
             [~, concEd  ] = addText(3, 'Concentration unit', p.conc_unit);
-            [~, unitsDd ] = addDrop(4, 'Figure units', {'centimeters','inches','pixels'}, p.units_figure);
-            [~, nameEd  ] = addText(5, 'Figure base name', p.figure_name);
-            [~, ldrCb   ] = addCheck(6,'  Overlay LDR ', p.overlay_LDR);
+            %[~, unitsDd ] = addDrop(4, 'Figure units', {'centimeters','inches','pixels'}, p.units_figure);
+            [~, nameEd  ] = addText(4, 'Figure base name', p.figure_name);
+            [~, ldrCb   ] = addCheck(5,'  Overlay LDR ', p.overlay_LDR);
 
             note = uilabel(gl, ...
                 'Text', 'Changes to these settings require rerunning the pipeline to take effect.', ...
@@ -976,14 +992,14 @@ classdef LFIAApp < handle
             % gentle “note” styling
             note.BackgroundColor = [1.00 0.97 0.85];   % light warm yellow
             note.FontColor       = [0.40 0.30 0.00];   % dark amber
-            note.Layout.Row      = 7;
+            note.Layout.Row      = 6;
             note.Layout.Column   = [1 3];
 
             % Buttons row
             btnSave = uibutton(gl,'Text','Save & Exit','ButtonPushedFcn', @(~,~) onSave(), 'FontWeight', 'bold');
-            btnSave.Layout.Row=8; btnSave.Layout.Column=1;
+            btnSave.Layout.Row=7; btnSave.Layout.Column=1;
             btnCancel = uibutton(gl,'Text','Cancel','ButtonPushedFcn', @(~,~) delete(dlg));
-            btnCancel.Layout.Row=8; btnCancel.Layout.Column=3;
+            btnCancel.Layout.Row=7; btnCancel.Layout.Column=3;
 
 
             function onSave()
@@ -1013,6 +1029,141 @@ classdef LFIAApp < handle
                 delete(dlg);
 
             end
+
+        end
+
+        function onExportPlots_(self)
+                        
+            % ---- Build dialog ----
+            mainPos = self.UIFigure.Position;
+
+            dlgWidth = 400;
+            dlgHeight = 380;
+
+            dlgX = mainPos(1) + mainPos(3) - dlgWidth - 20;
+            dlgY = mainPos(2) + (mainPos(4) - dlgHeight)/2;
+
+            % Modal dialog to edit self.PlotParams
+            dlg = uifigure('Name', 'Export Plots', ...
+               'Position', [dlgX dlgY dlgWidth dlgHeight], ...
+               'WindowStyle', 'modal', 'Resize', 'off');
+
+       
+            % Layout grid
+            gl = uigridlayout(dlg,[9 3]);
+            gl.RowHeight    = repmat({32},1,12);
+            gl.ColumnWidth  = {'1x', 10, 110};
+            gl.Padding     = [12 12 12 12];
+            gl.RowSpacing  = 8; 
+            gl.ColumnSpacing = 8;
+
+
+            p = self.PlotParams;
+
+            defName  = '';
+            if isfield(p,'figure_name') && ~isempty(p.figure_name)
+                defName = p.figure_name;
+            else
+                defName = 'Calibration'
+            end
+            
+
+            ep = self.ExportParams;
+
+            % defaults (fallbacks)
+            units = 'centimeters';
+            defW  = 15;
+            defH  = 7;
+            defFmt= 'svg';
+            defDPI= 1200;
+
+            % override if fields exist and non-empty
+            if isstruct(ep)
+                if isfield(ep,'units_figure') && ~isempty(ep.units_figure), units  = ep.units_figure; end
+                if isfield(ep,'def_w')        && ~isempty(ep.def_w),        defW   = ep.def_w;        end
+                if isfield(ep,'def_h')        && ~isempty(ep.def_h),        defH   = ep.def_h;        end
+                if isfield(ep,'export_format')&& ~isempty(ep.export_format),defFmt = ep.export_format;end
+                if isfield(ep,'resolution')   && ~isempty(ep.resolution),   defDPI = ep.resolution;   end
+            end
+
+
+            % --- Row helpers ---
+            function [lbl,ctrl] = addText(row, txt, val)
+                lbl = uilabel(gl,'Text',txt); lbl.Layout.Row=row; lbl.Layout.Column=[1 2];
+                % Center text alignment
+                lbl.HorizontalAlignment = 'center';   % left | center | right
+                lbl.VerticalAlignment   = 'center';   % top | center | bottom
+
+                ctrl = uieditfield(gl,'text','Value',char(string(val)));
+                ctrl.Layout.Row=row; ctrl.Layout.Column=[3];
+                ctrl.HorizontalAlignment='right';
+            end
+
+            function [lbl,ctrl] = addNum(row, txt, val)
+                lbl = uilabel(gl,'Text',txt); lbl.Layout.Row=row; lbl.Layout.Column=[1 2];
+                lbl.HorizontalAlignment = 'center';   % left | center | right
+                lbl.VerticalAlignment   = 'center';   % top | center | bottom
+
+                ctrl = uieditfield(gl,'numeric','Value',val);
+                ctrl.Layout.Row=row; ctrl.Layout.Column=[3];
+                ctrl.HorizontalAlignment='right';
+            end
+            
+            function [lbl,ctrl] = addDrop(row, txt, items, val)
+                lbl = uilabel(gl,'Text',txt); lbl.Layout.Row=row; lbl.Layout.Column=[1 2];
+                lbl.HorizontalAlignment = 'center';   % left | center | right
+                lbl.VerticalAlignment   = 'center';   % top | center | bottom
+
+                ctrl = uidropdown(gl,'Items',items,'Value',val);
+                ctrl.Layout.Row=row; ctrl.Layout.Column=[3];
+            end
+
+            % ----- Fields (calibration-only) -----
+            [~, nameEd]  = addText(1, 'Figure base name', defName);
+            [~, unitsDd ] = addDrop(2, 'Figure units', {'centimeters','inches','pixels'}, units);
+            [~, wEd]     = addNum (3, ['Width'], defW);
+            [~, hEd]     = addNum (4, ['Height'],defH);
+            [~, fmtDd]   = addDrop(5, 'Figure format', {'svg','png','pdf'}, defFmt);
+            [~, dpiEd]   = addNum (6, 'Resolution (DPI)',    defDPI);
+
+            note = uilabel(gl, ...
+                'Text','Exports the plots. Vector formats (svg/pdf) ignore DPI.', ...
+                'HorizontalAlignment','center','WordWrap','on','FontAngle','italic');
+            note.BackgroundColor = [0.98 0.98 1.00];
+            note.FontColor       = [0.10 0.20 0.50];
+            note.Layout.Row      = 8; note.Layout.Column = [1 3];
+
+            btnSave = uibutton(gl,'Text','Export','ButtonPushedFcn', @(~,~) onExport(), 'FontWeight','bold');
+            btnSave.Layout.Row = 9; btnSave.Layout.Column = 1;
+            btnCancel = uibutton(gl,'Text','Cancel','ButtonPushedFcn', @(~,~) delete(dlg));
+            btnCancel.Layout.Row = 9; btnCancel.Layout.Column = 3;
+
+            function onExport()
+                try
+                    figName = strtrim(nameEd.Value); 
+                    if isempty(figName)
+                        figName = 'Calibration'; 
+                    end
+                    W = wEd.Value;  
+                    H = hEd.Value;
+                    fmt = fmtDd.Value; 
+                    dpi = dpiEd.Value;
+
+                    if ~(isscalar(W) && W>0 && isfinite(W))
+                        uialert(dlg,'Width must be a positive number.','Invalid value');
+                        return; 
+                    end
+                    if ~(isscalar(H) && H>0 && isfinite(H))
+                        uialert(dlg,'Height must be a positive number.','Invalid value'); 
+                        return; 
+                    end
+                    if ~(isscalar(dpi) && dpi>0 && isfinite(dpi))
+                        uialert(dlg,'DPI must be a positive number.','Invalid value'); 
+                        return; 
+                    end
+                end
+            end
+            
 
         end
 
@@ -1312,6 +1463,8 @@ classdef LFIAApp < handle
                 colormap(self.ImageAxes, gray);
             end
             if ~isempty(self.PlotAxes) && isvalid(self.PlotAxes)
+                % hack to remove those lines
+                delete(findall(self.PlotAxes, 'Color', self.ldrEdgeColor));
                 cla(self.PlotAxes);
                 title(self.PlotAxes,'Final fit / confidence');
                 xlabel(self.PlotAxes,'log10(x+1)'); ylabel(self.PlotAxes,'Intensity');
@@ -1326,6 +1479,10 @@ classdef LFIAApp < handle
 
             % Status
             self.setStatus_('Cleared previous data.');
+
+            if ~isempty(self.ExportButton) && isvalid(self.ExportButton)
+                self.ExportButton.Enable = 'off';
+            end
         end
 
 

@@ -59,7 +59,7 @@ classdef LFIAApp < handle
 
         StdTestlineMasks cell = {}   % Mx1 cell, each logical mask in STRIP coords
         ScoreMaps        cell = {}   % Mx1 cell, each 2D double score map (same size as strip)
-        GhostFlags       logical = []% Mx1 logical vector: true => ghost strip
+        GhostFlags struct = struct('auto',[],'override',[],'final',[])
 
         % User-configurable parameters for plotting
         PlotParams struct = struct( ...
@@ -96,6 +96,7 @@ classdef LFIAApp < handle
         % Last-picked point (resolved at menu-open or left-click)
         LastClickedCalIdx   double = []   % index within USED (blue) points
         LastClickedGlobalIx double = []   % global strip index
+        ModelDirty logical = false   % set true after user override; reset to false after Run
 
 
         % Paths (initialized later)
@@ -247,6 +248,18 @@ classdef LFIAApp < handle
             self.DataField.Value = char(self.ImageDir);
             self.populateFileList_();
 
+            % Load/cached inputs for this folder
+            self.setBusy_('Loading strips...');
+            try
+                [self.RawStrips, self.x, self.BBoxes, self.FileIDs] = processLFIA(self.ImageDir);
+                self.setStatus_(sprintf('Loaded %d strips from %s', numel(self.x), self.ImageDir));
+            catch ME
+                self.setReady_();
+                uialert(self.UIFigure, sprintf('Error in processLFIA: %s', ME.message), 'Pipeline error');
+                return;
+            end
+            self.setReady_();
+
             self.bringToFront_();
         end
 
@@ -286,17 +299,29 @@ classdef LFIAApp < handle
                 uialert(self.UIFigure,'Please select a valid data folder.','Folder not found');
                 return;
             end
-
-            self.setBusy_('Loading strips...');disp("Loading strips...");
             
-            try
-                [self.RawStrips, self.x, self.BBoxes, self.FileIDs] = processLFIA(dataDir);
+            % Reuse cached data; only reload if user typed a different folder
+            dataDir = string(self.DataField.Value);
+            if dataDir ~= "" && dataDir ~= self.ImageDir
+                self.ImageDir = dataDir;
+                self.clearAllState_();
+                self.populateFileList_();
 
-            catch ME
+                self.setBusy_('Loading strips...');
+                try
+                    self.setBusy_('Loading strips...');disp("Loading strips...");
+                    [self.RawStrips, self.x, self.BBoxes, self.FileIDs] = processLFIA(self.ImageDir);
+                catch ME
+                    self.setReady_();
+                    uialert(self.UIFigure, sprintf('Error in processLFIA: %s', ME.message), 'Pipeline error');
+                    return;
+                end
                 self.setReady_();
-                uialert(self.UIFigure, sprintf('Error in processLFIA: %s', ME.message), 'Pipeline error');
-                return;
+            end
 
+            if isempty(self.RawStrips) || isempty(self.x)
+                uialert(self.UIFigure,'Please click Browse... to load a data folder first.','No data loaded');
+                return;
             end
 
             if isempty(self.FileList.Items)
@@ -339,7 +364,18 @@ classdef LFIAApp < handle
 
                 self.StdTestlineMasks = stdTestlineMasks;
                 self.ScoreMaps = scoreMaps;
-                self.GhostFlags = ghostFlags;
+                self.GhostFlags.auto = logical(ghostFlags);
+
+                N = numel(self.GhostFlags.auto);
+                if isempty(self.GhostFlags.override) || numel(self.GhostFlags.override) ~= N
+                    self.GhostFlags.override = zeros(N,1,'int8');   % -1 keep, 0 none, +1 out
+                end
+
+                self.GhostFlags.final = ( self.GhostFlags.auto | (self.GhostFlags.override==+1) ) ...
+                    & ~(self.GhostFlags.override==-1);
+
+                % Keep existing downstream code working: use local ghostFlags = final
+                ghostFlags = self.GhostFlags.final;
 
                 
                 % Compute intensities
@@ -382,7 +418,24 @@ classdef LFIAApp < handle
                 conc_unit     = p.conc_unit;
                 overlay_LDR   = p.overlay_LDR;
 
-                [y_hat, CI, theta_main_hat, theta_aux_hat, var_total] = GP_heteroscedasticity(log10(self.x(~ghostFlags)+1), testInt(~ghostFlags), kernel, xx,alpha_error);
+                % --- build masks from the FINAL ghost flags (merged auto + overrides) ---
+                N = numel(self.x);
+                gf = false(N,1);
+                if isstruct(self.GhostFlags) && ~isempty(self.GhostFlags.final)
+                    nF = numel(self.GhostFlags.final);
+                    gf(1:min(N,nF)) = logical(self.GhostFlags.final(1:min(N,nF)));
+                end
+
+                usedMask = ~gf & isfinite(self.x(:)) & isfinite(self.TestInt(:));
+
+                % ghosts by flag (x must be finite), and the subset we can plot (needs TestInt too)
+                ghostMaskAll        = gf & isfinite(self.x(:));
+                ghostMaskAllFinite  = ghostMaskAll & isfinite(self.TestInt(:));
+                ghostIdxsFinite     = find(ghostMaskAllFinite);
+
+
+                [y_hat, CI, theta_main_hat, theta_aux_hat, var_total] = GP_heteroscedasticity( ...
+                    log10(self.x(usedMask)+1), self.TestInt(usedMask), kernel, xx, alpha_error);
 
                 lower_bound = y_hat-CI;
                 upper_bound = y_hat+CI;
@@ -417,12 +470,6 @@ classdef LFIAApp < handle
                 
                 gpColor = col.red; % or: gpColor = col.teal;
 
-                % Build mask/index mapping once
-                usedMask = ~ghostFlags;                      % logical mask for "used" points
-                usedGlobalIdx = find(usedMask);             % map into global strip indices
-
-
-
                 cla(self.PlotAxes,'reset');
                 self.PlotAxes.NextPlot = 'add';
                 grid(self.PlotAxes,'on'); box(self.PlotAxes,'on');
@@ -439,6 +486,7 @@ classdef LFIAApp < handle
                 % Remember handle + mapping for the callback
                 self.CalibrationUsedLineHandle = pnt_h;
                 %self.CalibrationUsedGlobalIdx  = usedGlobalIdx;
+                usedGlobalIdx = find(usedMask);
                 pnt_h.UserData = struct('globalIdx', usedGlobalIdx);
 
 
@@ -459,13 +507,20 @@ classdef LFIAApp < handle
                 % Attach the menu to the BLUE markers line
                 self.CalibrationUsedLineHandle.UIContextMenu = self.CalContextMenu;
 
+                % --- plot ghosts (grey), only those with plottable intensities ---
+                pntg_h = plot(self.PlotAxes, log10(self.x(ghostIdxsFinite)+1), self.TestInt(ghostIdxsFinite), 's', ...
+                    'MarkerFaceColor',[0.8 0.8 0.8], 'MarkerEdgeColor','k', ...
+                    'MarkerSize', MS, 'LineWidth', 0.5, 'DisplayName','Calibration (outlier)');
 
-                %plot(self.PlotAxes, log10(self.x(~ghostFlags)+1), testInt(~ghostFlags), 'o', ...
-                    %'MarkerFaceColor', col.blue, 'MarkerEdgeColor','k', ...
-                    %'MarkerSize', MS, 'LineWidth', 0.5, 'DisplayName','Calibration (used)');
-                
-                plot(self.PlotAxes, log10(self.x(ghostFlags)+1), testInt(ghostFlags), 's', 'MarkerFaceColor',[0.8 0.8 0.8], ...
-                    'MarkerEdgeColor','k', 'DisplayName','Calibration (ghost)');
+                set(pntg_h, 'HitTest','on','PickableParts','all', ...
+                    'ButtonDownFcn', @(s,e) self.onCalibrationMarkerClick_(s,e), ...
+                    'UIContextMenu', self.CalContextMenu);
+
+                self.CalibrationGhostLineHandle = pntg_h;
+                if ~isempty(ghostIdxsFinite)
+                    pntg_h.UserData = struct('globalIdx', ghostIdxsFinite);
+                end
+
                 
                 plot(self.PlotAxes, xx, y_hat,  '-', 'Color', gpColor, 'LineWidth', LW, 'DisplayName','GP mean');
 
@@ -513,12 +568,14 @@ classdef LFIAApp < handle
                 axis(self.PlotAxes,'square');
 
                 if isempty(figure_name)
-                    title(self.PlotAxes, 'GP fit with confidence interval');
+                    self.PlotAxes.Title.Interpreter = 'none';
+                    self.PlotAxes.Title.String = 'GP fit with confidence interval';
                 else
-                    title(self.PlotAxes, [figure_name, ': GP fit with confidence interval']);
+                    self.PlotAxes.Title.Interpreter = 'none';
+                    self.PlotAxes.Title.String = sprintf('%s: GP fit with confidence interval', figure_name);
                 end
                 xlabel(self.PlotAxes,['Conc [', conc_unit, ']']);
-                setNiceLogTicks(self.PlotAxes, self.x(~ghostFlags));
+                setNiceLogTicks(self.PlotAxes, self.x(usedMask));
                 ylabel(self.PlotAxes,'Intensity');
 
             end
@@ -1269,17 +1326,51 @@ classdef LFIAApp < handle
                 return; 
             end
 
-            %globalIdx = floor(globalIdx);
-            % Ensure GhostFlags exists/long enough
-            nNeeded = max(globalIdx, numel(self.GhostFlags));
-            if isempty(self.GhostFlags)
-                self.GhostFlags = false(nNeeded,1);
-            elseif numel(self.GhostFlags) < nNeeded
-                self.GhostFlags(end+1:nNeeded,1) = false;
+            % Set flag
+            % Ensure override length matches current strip count
+            N = numel(self.x);
+            if isempty(self.GhostFlags.override) || numel(self.GhostFlags.override) ~= N
+                self.GhostFlags.override = zeros(N,1,'int8');   % -1 keep, 0 none, +1 out
             end
 
-            % Set flag
-            self.GhostFlags(globalIdx) = logical(tf);
+            % Map click: tf==true => force OUT (+1), tf==false => force KEEP (-1)
+            self.GhostFlags.override(globalIdx) = int8( tf*2 - 1 );   % true->+1, false->-1
+
+            % Rebuild final mask using current auto + overrides
+            auto = false(N,1);
+            if ~isempty(self.GhostFlags.auto)
+                auto(1:min(N,numel(self.GhostFlags.auto))) = logical(self.GhostFlags.auto(1:min(N,numel(self.GhostFlags.auto))));
+            end
+            ovr  = self.GhostFlags.override;  % int8
+            self.GhostFlags.final = ( auto | (ovr==+1) ) & ~(ovr==-1);
+
+            self.ModelDirty = true;   % user changed outlier set; model not recomputed yet
+
+            % Two-line title to indicate the model wasn’t recomputed yet
+            baseTitle = 'GP fit with confidence interval';
+            if isfield(self.PlotParams,'figure_name') && ~isempty(self.PlotParams.figure_name)
+                baseTitle = sprintf('%s: %s', self.PlotParams.figure_name, baseTitle);
+            end
+            self.PlotAxes.Title.Interpreter = 'none';
+            self.PlotAxes.Title.String = {baseTitle, 'not recalculated (press Run Pipeline)'};
+
+
+            % Repaint only the calibration points (blue used vs grey outlier)
+            self.refreshCalibrationPoints_();
+
+            % Reattach context menu to the (possibly recreated) blue series
+            if ~isempty(self.CalibrationUsedLineHandle) && isvalid(self.CalibrationUsedLineHandle) ...
+                    && ~isempty(self.CalContextMenu) && isvalid(self.CalContextMenu)
+                self.CalibrationUsedLineHandle.UIContextMenu = self.CalContextMenu;
+            end
+
+            % Status
+            if tf
+                tmp_str = 'OUTLIER (override)';
+            else
+                tmp_str = 'KEEP (override)';
+            end
+            self.setStatus_(sprintf('Strip %d → %s', globalIdx, tmp_str));
 
             % Repaint only the calibration points (blue used vs grey ghost)
             self.refreshCalibrationPoints_();
@@ -1310,17 +1401,17 @@ classdef LFIAApp < handle
             delete(findall(ax,'Type','line','-and','DisplayName','Calibration (used)'));
             delete(findall(ax,'Type','line','-and','DisplayName','Calibration (outlier)'));
 
-            % Build masks: copies the “ghost flag” information from the object property self.GhostFlags 
-            % into the local gf vector (making sure not to exceed the number of x values).
+            % Build masks from grouped struct: use the FINAL ghost mask
             N  = numel(self.x);
-            gf = false(N,1);% Initializes a logical column vector of length N, all set to false.
-
-            if ~isempty(self.GhostFlags)
-                gf(1:min(N,numel(self.GhostFlags))) = logical(self.GhostFlags(1:min(N,numel(self.GhostFlags))));
+            gf = false(N,1);
+            if isstruct(self.GhostFlags) && ~isempty(self.GhostFlags.final)
+                nF = numel(self.GhostFlags.final);
+                gf(1:min(N,nF)) = logical(self.GhostFlags.final(1:min(N,nF)));
             end
-            %isfinite(self.x(:)) ensures only finite (non-NaN, non-Inf) values are considered.
-            usedMask  = ~gf & isfinite(self.x(:));% points not marked as ghosts (~gf) and finite.
-            ghostMask =  gf & isfinite(self.x(:));% points marked as ghosts (gf) and finite.
+
+            % Only finite points are plottable
+            usedMask  = ~gf & isfinite(self.x(:)) & isfinite(self.TestInt(:));
+            ghostMask =  gf & isfinite(self.x(:)) & isfinite(self.TestInt(:));
 
             % y-values for scatter (reuse the intensity calc)
             y_used  = self.TestInt(usedMask);
@@ -1450,6 +1541,8 @@ classdef LFIAApp < handle
 
             self.TestInt = [];
 
+            self.GhostFlags = struct('auto',[],'override',[],'final',[]);
+
             % File navigation
             self.ImageFiles    = strings(0,1);
             self.FileList.Items = {};
@@ -1464,10 +1557,13 @@ classdef LFIAApp < handle
             end
             if ~isempty(self.PlotAxes) && isvalid(self.PlotAxes)
                 % hack to remove those lines
-                delete(findall(self.PlotAxes, 'Color', self.ldrEdgeColor));
-                cla(self.PlotAxes);
+                % delete(findall(self.PlotAxes, 'Color', self.ldrEdgeColor));
+                % cla(self.PlotAxes);
+                cla(self.PlotAxes,'reset');      % full reset clears lines, legend, styles
+                legend(self.PlotAxes,'off');     % extra safety (handles lingering legends)
                 title(self.PlotAxes,'Final fit / confidence');
-                xlabel(self.PlotAxes,'log10(x+1)'); ylabel(self.PlotAxes,'Intensity');
+                xlabel(self.PlotAxes,'log10(x+1)');
+                ylabel(self.PlotAxes,'Intensity');
                 grid(self.PlotAxes,'on'); box(self.PlotAxes,'on');
             end
 

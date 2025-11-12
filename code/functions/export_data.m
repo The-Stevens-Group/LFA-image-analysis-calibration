@@ -77,9 +77,14 @@ Values = [LC; power(10,LoD)-1; ...
 T_Meta = table(Labels, Values);
 writetable(T_Meta, fullfile(export_path, 'model_metadata.csv'));
 
-% ---------- 5) Figure ----------
+% ---------- 5) Figures ----------
+% without outlier overlay
 hf_print = figure('Visible','off');
-ha_print = axes; hold on;
+ha_print = axes; hold on; grid on; box on;
+
+% with outlier overlay
+hf_out_print = figure('Visible','off');
+ha_out_print = axes; hold on; grid on; box on;
 
 % --- Colorblind-safe palette & styles ---
 col.blue   = [0 0.447 0.741];     % calibration points
@@ -89,6 +94,7 @@ col.gray   = [0.55 0.55 0.55];    % LC
 col.black  = [0.10 0.10 0.10];    % LoD
 col.ldrFill= [0.86 0.94 0.86];    % LDR fill
 col.ldrEdge= [0.10 0.50 0.10];    % LDR edge lines
+col.out    = [0.8 0.8 0.8];       % outliers
 
 MS = 6;         % marker size
 LW = 1.8;       % main line width
@@ -102,21 +108,34 @@ plot(ha_print, log10(x(mask)+1), testInt(mask), 'o', ...
     'MarkerFaceColor', col.blue, 'MarkerEdgeColor','k', ...
     'MarkerSize', MS, 'LineWidth', 0.5, 'DisplayName','Calibration');
 
+plot(ha_out_print, log10(x(mask)+1), testInt(mask), 'o', ...
+    'MarkerFaceColor', col.blue, 'MarkerEdgeColor','k', ...
+    'MarkerSize', MS, 'LineWidth', 0.5, 'DisplayName','Calibration');
+plot(ha_out_print, log10(x(~mask)+1), testInt(~mask), 's', ...
+    'MarkerFaceColor',col.out, 'MarkerEdgeColor','k', ...
+    'MarkerSize', MS, 'LineWidth', 0.5, 'DisplayName','Outlier');
+
 % Model fit
 plot(ha_print, xx, y_hat, '-', 'Color', gpColor, 'LineWidth', LW, 'DisplayName','GP mean');
+
+plot(ha_out_print, xx, y_hat, '-', 'Color', gpColor, 'LineWidth', LW, 'DisplayName','GP mean');
 
 % Confidence interval
 fill(ha_print, [xx; flipud(xx)], [lower_bound; flipud(upper_bound)], ...
     gpColor, 'FaceAlpha', CIalpha, 'EdgeColor', 'none', ...
     'DisplayName', sprintf('%.1f%% CI', (1 - alpha_error)*100));
 
+fill(ha_out_print, [xx; flipud(xx)], [lower_bound; flipud(upper_bound)], ...
+    gpColor, 'FaceAlpha', CIalpha, 'EdgeColor', 'none', ...
+    'DisplayName', sprintf('%.1f%% CI', (1 - alpha_error)*100));
+
 % Axes helpers
 try
     ax_lim = not_so_tight('Y', ha_print);
+    ax_lim_out = not_so_tight('Y', ha_out_print);
 catch
-    axis tight; ax = axis; ax_lim = ax([1 2 3 4]);
+    %axis tight; ax = axis; ax_lim = ax([1 2 3 4]);
 end
-grid on;
 
 % ---------- Linear Dynamic Range (LDR) overlay ----------
 if overlay_LDR
@@ -129,41 +148,70 @@ if overlay_LDR
             'FaceAlpha', 0.35, 'EdgeColor','none', 'DisplayName','LDR');
         uistack(hp,'bottom');
 
+        hp_out = patch(ha_out_print, ...
+            [ldr_x(1) ldr_x(2) ldr_x(2) ldr_x(1)], ...
+            [ax_lim_out(3) ax_lim_out(3) ax_lim_out(4) ax_lim_out(4)], ...
+            col.ldrFill, ...
+            'FaceAlpha', 0.35, 'EdgeColor','none', 'DisplayName','LDR');
+        uistack(hp_out,'bottom');
+
         % end markers
-        line([ldr_x(1) ldr_x(1)], [ax_lim(3) ax_lim(4)], ...
+        line(ha_print, [ldr_x(1) ldr_x(1)], [ax_lim(3) ax_lim(4)], ...
             'Color', col.ldrEdge, 'LineStyle','-', 'LineWidth', LW, 'HandleVisibility','off');
-        line([ldr_x(2) ldr_x(2)], [ax_lim(3) ax_lim(4)], ...
+        line(ha_print, [ldr_x(2) ldr_x(2)], [ax_lim(3) ax_lim(4)], ...
+            'Color', col.ldrEdge, 'LineStyle','-', 'LineWidth', LW, 'HandleVisibility','off');
+
+        line(ha_out_print, [ldr_x(1) ldr_x(1)], [ax_lim_out(3) ax_lim_out(4)], ...
+            'Color', col.ldrEdge, 'LineStyle','-', 'LineWidth', LW, 'HandleVisibility','off');
+        line(ha_out_print, [ldr_x(2) ldr_x(2)], [ax_lim_out(3) ax_lim_out(4)], ...
             'Color', col.ldrEdge, 'LineStyle','-', 'LineWidth', LW, 'HandleVisibility','off');
     end
 end
 
 % LC (secondary) – light gray, dotted, thin
 if ~isempty(LC) && isfinite(LC)
-    line([ax_lim(1), ax_lim(2)], [LC, LC], ...
+    line(ha_print,[ax_lim(1), ax_lim(2)], [LC, LC], ...
+        'Color', col.gray, 'LineStyle', ':', 'LineWidth', 1.2, 'DisplayName','LC');
+
+    line(ha_out_print, [ax_lim_out(1), ax_lim_out(2)], [LC, LC], ...
         'Color', col.gray, 'LineStyle', ':', 'LineWidth', 1.2, 'DisplayName','LC');
 end
 
 % LoD (primary) – dark, thicker, dashed + annotation
 if ~isempty(LoD) && isfinite(LoD)
-    line([LoD, LoD], [ax_lim(3), ax_lim(4)], ...
+    line(ha_print, [LoD, LoD], [ax_lim(3), ax_lim(4)], ...
+        'Color', col.black, 'LineStyle','--', 'LineWidth', LW_Thick, 'DisplayName','LoD');
+
+    line(ha_out_print, [LoD, LoD], [ax_lim_out(3), ax_lim_out(4)], ...
         'Color', col.black, 'LineStyle','--', 'LineWidth', LW_Thick, 'DisplayName','LoD');
 end
 
-box on;
-xlabel(['Conc [', conc_unit, ']']);
-setNiceLogTicks(gca, x(~ghostFlags));
-ylabel('Test line intensity');
+
+xlabel(ha_print,['Conc [', conc_unit, ']']);
+setNiceLogTicks(ha_print, x(~ghostFlags));
+ylabel(ha_print, 'Test line intensity');
+
+xlabel(ha_out_print,['Conc [', conc_unit, ']']);
+setNiceLogTicks(ha_out_print, x(~ghostFlags));
+ylabel(ha_out_print, 'Test line intensity');
 
 % Legend
-legend('Location','best','Box','on');
-
-hold off;
+legend(ha_print,'Location','best','Box','on');
+legend(ha_out_print,'Location','best','Box','on');
 
 % Print & close
 set(hf_print, 'Units', units_figure, 'Position', [0, 0, w, h]);
+set(hf_out_print, 'Units', units_figure, 'Position', [0, 0, w, h]);
+
 print(hf_print, fullfile(export_path, [figure_name '.' export_format]), ...
     ['-d' export_format], ['-r' num2str(resolution)]);
 close(hf_print);
+
+if sum(~mask)>0
+    print(hf_out_print, fullfile(export_path, [figure_name '_overlay_outliers.' export_format]), ...
+        ['-d' export_format], ['-r' num2str(resolution)]);
+    close(hf_out_print);
+end
 
 end
 
@@ -203,3 +251,8 @@ y_fit_s = Kxx * al;
 % De-standardize
 y_fit = y_fit_s * sy + mu_y;
 end
+
+
+
+
+             

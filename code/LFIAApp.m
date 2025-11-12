@@ -46,7 +46,11 @@ classdef LFIAApp < handle
         RawStrips
         x
         BBoxes double = []          % Mx4 [x y w h] for all strips
-        FileIDs cell = {}   
+        FileIDs cell = {}
+
+        % Control logics
+        NeedsReloadProcessLFIA logical = true   % first run should load once
+        LastLoadedDir string = ""
 
         CurrentBB0 double = []     % mapped bboxes for the currently previewed file
         CurrentIdxs double = []    % global indices for those boxes (into RawStrips/BBoxes)
@@ -248,17 +252,20 @@ classdef LFIAApp < handle
             self.DataField.Value = char(self.ImageDir);
             self.populateFileList_();
 
-            % Load/cached inputs for this folder
-            self.setBusy_('Loading strips...');
-            try
-                [self.RawStrips, self.x, self.BBoxes, self.FileIDs] = processLFIA(self.ImageDir);
-                self.setStatus_(sprintf('Loaded %d strips from %s', numel(self.x), self.ImageDir));
-            catch ME
-                self.setReady_();
-                uialert(self.UIFigure, sprintf('Error in processLFIA: %s', ME.message), 'Pipeline error');
-                return;
-            end
-            self.setReady_();
+            % % Load/cached inputs for this folder
+            % self.setBusy_('Loading strips...');
+            % try
+            %     [self.RawStrips, self.x, self.BBoxes, self.FileIDs] = processLFIA(self.ImageDir);
+            %     self.setStatus_(sprintf('Loaded %d strips from %s', numel(self.x), self.ImageDir));
+            % catch ME
+            %     self.setReady_();
+            %     uialert(self.UIFigure, sprintf('Error in processLFIA: %s', ME.message), 'Pipeline error');
+            %     return;
+            % end
+            % self.setReady_();
+
+            % mark that a fresh run should re-execute processLFIA
+            self.NeedsReloadProcessLFIA = true;
 
             self.bringToFront_();
         end
@@ -299,34 +306,64 @@ classdef LFIAApp < handle
                 uialert(self.UIFigure,'Please select a valid data folder.','Folder not found');
                 return;
             end
-            
-            % Reuse cached data; only reload if user typed a different folder
-            dataDir = string(self.DataField.Value);
-            if dataDir ~= "" && dataDir ~= self.ImageDir
-                self.ImageDir = dataDir;
-                self.clearAllState_();
-                self.populateFileList_();
 
-                self.setBusy_('Loading strips...');
+            % decide whether to (re)load
+            mustLoadProcessLFIA = self.NeedsReloadProcessLFIA || ~strcmp(self.LastLoadedDir, string(dataDir)) || isempty(self.RawStrips);
+
+            if mustLoadProcessLFIA
+                self.setBusy_('Loading strips...');disp("Loading strips...");
+                
                 try
-                    self.setBusy_('Loading strips...');disp("Loading strips...");
-                    [self.RawStrips, self.x, self.BBoxes, self.FileIDs] = processLFIA(self.ImageDir);
+                    [self.RawStrips, self.x, self.BBoxes, self.FileIDs] = processLFIA(dataDir);
+                    self.LastLoadedDir = string(dataDir);
+                    self.NeedsReloadProcessLFIA   = false;   % we’re up-to-date now
+
                 catch ME
                     self.setReady_();
                     uialert(self.UIFigure, sprintf('Error in processLFIA: %s', ME.message), 'Pipeline error');
                     return;
+
                 end
-                self.setReady_();
+
+                if isempty(self.FileList.Items)
+                    self.populateFileList_();
+                end
+            else
+                % optional: let the user know we’re reusing cached data
+                self.setStatus_('Reusing previously loaded data (no reload needed).');
+                disp("Reusing previously loaded data (no reload needed).");
             end
+
+                
+                
+            
+            % Reuse cached data; only reload if user typed a different folder
+            % dataDir = string(self.DataField.Value);
+            % if dataDir ~= "" && dataDir ~= self.ImageDir
+            %     self.ImageDir = dataDir;
+            %     self.clearAllState_();
+            %     self.populateFileList_();
+
+            %     self.setBusy_('Loading strips...');
+            %     try
+            %         self.setBusy_('Loading strips...');disp("Loading strips...");
+            %         [self.RawStrips, self.x, self.BBoxes, self.FileIDs] = processLFIA(self.ImageDir);
+            %     catch ME
+            %         self.setReady_();
+            %         uialert(self.UIFigure, sprintf('Error in processLFIA: %s', ME.message), 'Pipeline error');
+            %         return;
+            %     end
+            %     self.setReady_();
+            % end
 
             if isempty(self.RawStrips) || isempty(self.x)
                 uialert(self.UIFigure,'Please click Browse... to load a data folder first.','No data loaded');
                 return;
             end
 
-            if isempty(self.FileList.Items)
-                self.populateFileList_();
-            end
+            % if isempty(self.FileList.Items)
+            %     self.populateFileList_();
+            % end
 
             try
                 

@@ -102,6 +102,29 @@ classdef LFIAApp < handle
         LastClickedGlobalIx double = []   % global strip index
         ModelDirty logical = false   % set true after user override; reset to false after Run
 
+        % Varibles defined to support export
+        Export_xx double = []
+        Export_y_hat double = []
+        Export_lower_bound double = []
+        Export_upper_bound double = []
+
+        Export_LC double = -Inf
+        Export_LoD double = -Inf
+
+        Export_theta_main_hat double = []
+        Export_theta_aux_hat double = []
+
+        Export_kernel function_handle 
+
+        Export_alpha_error double = -Inf
+        Export_beta_error double = -Inf
+
+        Export_overlay_LDR logical = false
+        Export_figure_name string = ''
+        Export_conc_unit string = ''
+
+        Export_ldr_x double = []
+        Export_ldr_conc double = -Inf
 
         % Paths (initialized later)
         projectRoot string
@@ -615,6 +638,34 @@ classdef LFIAApp < handle
                 setNiceLogTicks(self.PlotAxes, self.x(usedMask));
                 ylabel(self.PlotAxes,'Intensity');
 
+                % Buffer some variables to support Carl's export_data function
+                self.Export_xx            = xx;
+                self.Export_y_hat         = y_hat;
+                self.Export_lower_bound   = lower_bound;
+                self.Export_upper_bound   = upper_bound;
+
+                self.Export_LC            = LC;
+                self.Export_LoD           = LoD;
+
+                self.Export_theta_main_hat= theta_main_hat;
+                self.Export_theta_aux_hat = theta_aux_hat;
+
+                self.Export_kernel        = kernel;
+
+                % It is better to use the temp buffered alpha beta error
+                % This is because if the user change any entires in the 
+                % `Plot Setting`, it wouldn't be reflected stright away 
+                % when user click export
+                self.Export_alpha_error   = alpha_error;
+                self.Export_beta_error    = beta_error;
+                self.Export_overlay_LDR   = overlay_LDR;
+                self.Export_figure_name   = figure_name;
+                self.Export_conc_unit     = conc_unit;
+
+
+                self.Export_ldr_x         = ldr_x;
+                self.Export_ldr_conc      = ldr_conc;
+
             end
 
 
@@ -1108,7 +1159,7 @@ classdef LFIAApp < handle
                     uialert(dlg,'Significance level for LoD must be in (0,1).','Invalid value'); return;
                 end
 
-                % Commit
+                % Persist PlotParams
                 self.PlotParams = struct( ...
                     'alpha_error', a, ...
                     'beta_error',  b, ...
@@ -1132,7 +1183,7 @@ classdef LFIAApp < handle
             mainPos = self.UIFigure.Position;
 
             dlgWidth = 400;
-            dlgHeight = 380;
+            dlgHeight = 370;
 
             dlgX = mainPos(1) + mainPos(3) - dlgWidth - 20;
             dlgY = mainPos(2) + (mainPos(4) - dlgHeight)/2;
@@ -1155,10 +1206,12 @@ classdef LFIAApp < handle
             p = self.PlotParams;
 
             defName  = '';
-            if isfield(p,'figure_name') && ~isempty(p.figure_name)
-                defName = p.figure_name;
+            %if isfield(p,'figure_name') && ~isempty(p.figure_name)
+            if ~isempty(self.Export_figure_name) && self.Export_figure_name ~= ""
+                defName = self.Export_figure_name;
+                %defName = p.figure_name;
             else
-                defName = 'Calibration'
+                defName = 'Calibration';
             end
             
 
@@ -1255,6 +1308,63 @@ classdef LFIAApp < handle
                         uialert(dlg,'DPI must be a positive number.','Invalid value'); 
                         return; 
                     end
+
+                    % Add timestamp to filename
+                    timestamp = datestr(now,'yyyy-mm-dd_HH-MM-SS');
+                    suggestedName = sprintf('%s_%s', figName, timestamp);
+
+                    % Save dialog
+                    [selectedFile, selectedFolder] = uiputfile( ...
+                        {['*.' fmt],[upper(fmt) ' file']}, ...
+                        'Save calibration plot as...', ...
+                        suggestedName);
+                    
+                    if isequal(selectedFile,0)
+                        return; % user cancelled
+                    end
+
+                    disp(selectedFile);
+                    disp(selectedFolder);
+
+                    % Call Carl's export_data function
+                    export_data( ...
+                        self.x, ...
+                        self.TestInt, ...
+                        self.GhostFlags, ...
+                        self.Export_xx, ...
+                        self.Export_y_hat, ...
+                        self.Export_lower_bound, ...
+                        self.Export_upper_bound, ...
+                        selectedFolder, ...
+                        selectedFile, ...
+                        unitsDd, ...
+                        W, ...
+                        H, ...
+                        fmt, ...
+                        dpi, ...
+                        self.Export_LC, ...
+                        self.Export_LoD, ...
+                        self.Export_theta_main_hat, ...
+                        self.Export_theta_aux_hat, ...
+                        self.Export_kernel, ...
+                        self.Export_alpha_error, ...
+                        self.Export_beta_error, ...
+                        self.Export_conc_unit, ...
+                        self.Export_ldr_x, ...
+                        self.Export_ldr_conc, ...
+                        self.Export_overlay_LDR ...
+                    );
+
+                    % Persist ExportParams 
+                    self.ExportParams = struct( ...
+                        'units_figure', units, ...
+                        'def_w',        W, ...
+                        'def_h',        H, ...
+                        'export_format',fmt, ...
+                        'resolution',   round(dpi));
+
+                catch ME
+                    uialert(dlg, sprintf('Export failed:\n%s', ME.message), 'Export error');
                 end
             end
             
@@ -1344,6 +1454,8 @@ classdef LFIAApp < handle
                     %end
                 end
 
+            catch ME
+                uialert(dlg, sprintf('Marker clicked failed:\n%s', ME.message), 'Marker click error');
             end
 
         end
@@ -1577,6 +1689,33 @@ classdef LFIAApp < handle
             self.CurrentIdxs   = [];
 
             self.TestInt = [];
+
+            % Control logics
+            self.NeedsReloadProcessLFIA = true;
+            self.LastLoadedDir = "";
+
+            % Variables needed to do exports
+            self.Export_xx            = [];
+            self.Export_y_hat         = [];
+            self.Export_lower_bound   = [];
+            self.Export_upper_bound   = [];
+
+            self.Export_LC            = -Inf;
+            self.Export_LoD           = -Inf;
+
+            self.Export_theta_main_hat= [];
+            self.Export_theta_aux_hat = [];
+
+            self.Export_kernel        = function_handle.empty;
+
+            self.Export_alpha_error   = -Inf;
+            self.Export_beta_error    = -Inf;
+            self.Export_overlay_LDR   = false;
+            self.Export_figure_name   = '';
+            self.Export_conc_unit = '';
+
+            self.Export_ldr_x         = [];
+            self.Export_ldr_conc      = -Inf;
 
             self.GhostFlags = struct('auto',[],'override',[],'final',[]);
 

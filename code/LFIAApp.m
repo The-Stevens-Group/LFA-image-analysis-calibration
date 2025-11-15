@@ -1192,7 +1192,7 @@ classdef LFIAApp < handle
             mainPos = self.UIFigure.Position;
 
             dlgWidth = 400;
-            dlgHeight = 370;
+            dlgHeight = 380;
 
             dlgX = mainPos(1) + mainPos(3) - dlgWidth - 20;
             dlgY = mainPos(2) + (mainPos(4) - dlgHeight)/2;

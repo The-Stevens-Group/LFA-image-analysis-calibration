@@ -209,7 +209,8 @@ classdef LFIAApp < handle
             self.ExportButton = uibutton(g,'Text','Export Plots','ButtonPushedFcn',@(s,e) self.onExportPlots_());
             self.ExportButton.Layout.Row = 1; self.ExportButton.Layout.Column = 6;
             self.ExportButton.IconAlignment = 'left';
-%self.ExportButton.Enable = 'off';
+            
+            self.ExportButton.Enable = 'off';
 
 
             % --- Header row (row 2) ---
@@ -254,7 +255,7 @@ classdef LFIAApp < handle
             % --- Plot Axes (row 3, col 3) ---
             self.PlotAxes = uiaxes(self.Grid);
             self.PlotAxes.Layout.Row = 3; self.PlotAxes.Layout.Column = 3;
-            title(self.PlotAxes,'Final fit / confidence');
+            title(self.PlotAxes, sprintf('Final fit / confidence\n'));
             xlabel(self.PlotAxes,'log10(x+1)'); ylabel(self.PlotAxes,'Intensity');
             grid(self.PlotAxes,'on'); box(self.PlotAxes,'on');
 
@@ -381,6 +382,7 @@ classdef LFIAApp < handle
 
             if isempty(self.RawStrips) || isempty(self.x)
                 uialert(self.UIFigure,'Please click Browse... to load a data folder first.','No data loaded');
+                self.setReady_();
                 return;
             end
 
@@ -629,10 +631,10 @@ classdef LFIAApp < handle
 
                 if isempty(figure_name)
                     self.PlotAxes.Title.Interpreter = 'none';
-                    self.PlotAxes.Title.String = 'GP fit with confidence interval';
+                    self.PlotAxes.Title.String = sprintf('GP fit with confidence interval\n');
                 else
                     self.PlotAxes.Title.Interpreter = 'none';
-                    self.PlotAxes.Title.String = sprintf('%s: GP fit with confidence interval', figure_name);
+                    self.PlotAxes.Title.String = sprintf('%s: GP fit with confidence interval\n', figure_name);
                 end
                 xlabel(self.PlotAxes,['Conc [', conc_unit, ']']);
                 setNiceLogTicks(self.PlotAxes, self.x(usedMask));
@@ -665,7 +667,13 @@ classdef LFIAApp < handle
 
                 self.Export_ldr_x         = ldr_x;
                 self.Export_ldr_conc      = ldr_conc;
+                
+                % Only enable the export button when the pipline is fully run
+                self.ExportButton.Enable = 'on';
 
+            catch ME
+                uialert(dlg, sprintf('Run pipeline failed:\n%s', ME.message), 'Run pipeline error');
+                fprintf('Run pipeline failed: %s\n', ME.message)
             end
 
 
@@ -675,7 +683,6 @@ classdef LFIAApp < handle
                         'DefaultOption', 'OK', ...
                         'Icon', 'success');
 
-            self.ExportButton.Enable = 'on';
             self.setReady_('Status: Ready.');
 
         end
@@ -755,6 +762,7 @@ classdef LFIAApp < handle
 
 
             catch ME
+                fprintf('Preview failed: %s\n', ME.message)
                 self.setStatus_(sprintf('Preview failed: %s', ME.message));
             end
         end
@@ -988,6 +996,7 @@ classdef LFIAApp < handle
                 linkaxes([ax1, ax2, ax3], 'x');
 
             catch ME
+                fprintf('Click error: %s\n', ME.message)
                 self.setStatus_(sprintf('Click error: %s', ME.message));
             end
 
@@ -1030,6 +1039,7 @@ classdef LFIAApp < handle
                 title(ax, sprintf('Strip %d  [x=%.0f y=%.0f w=%.0f h=%.0f]', gidx, BB0(hit,:)));
 
             catch ME
+                fprintf('Click error: %s\n', ME.message)
                 self.setStatus_(sprintf('Click error: %s', ME.message));
 
             end
@@ -1141,13 +1151,13 @@ classdef LFIAApp < handle
             note.Layout.Column   = [1 3];
 
             % Buttons row
-            btnSave = uibutton(gl,'Text','Save & Exit','ButtonPushedFcn', @(~,~) onSave(), 'FontWeight', 'bold');
+            btnSave = uibutton(gl,'Text','Save & Exit','ButtonPushedFcn', @(~,~) onSaveConfig(), 'FontWeight', 'bold');
             btnSave.Layout.Row=7; btnSave.Layout.Column=1;
             btnCancel = uibutton(gl,'Text','Cancel','ButtonPushedFcn', @(~,~) delete(dlg));
             btnCancel.Layout.Row=7; btnCancel.Layout.Column=3;
 
 
-            function onSave()
+            function onSaveConfig()
                 % Read & validate
                 a = alphaEd.Value;  
                 b = betaEd.Value;
@@ -1163,7 +1173,6 @@ classdef LFIAApp < handle
                 self.PlotParams = struct( ...
                     'alpha_error', a, ...
                     'beta_error',  b, ...
-                    'units_figure', unitsDd.Value, ...
                     'figure_name', nameEd.Value, ...
                     'conc_unit', concEd.Value, ...
                     'overlay_LDR', logical(ldrCb.Value) ...
@@ -1268,22 +1277,32 @@ classdef LFIAApp < handle
             % ----- Fields (calibration-only) -----
             [~, nameEd]  = addText(1, 'Figure base name', defName);
             [~, unitsDd ] = addDrop(2, 'Figure units', {'centimeters','inches','pixels'}, units);
+            unitString = unitsDd.Value;
             [~, wEd]     = addNum (3, ['Width'], defW);
             [~, hEd]     = addNum (4, ['Height'],defH);
             [~, fmtDd]   = addDrop(5, 'Figure format', {'svg','png','pdf'}, defFmt);
             [~, dpiEd]   = addNum (6, 'Resolution (DPI)',    defDPI);
 
             note = uilabel(gl, ...
-                'Text','Exports the plots. Vector formats (svg/pdf) ignore DPI.', ...
+                'Text','Exports plots. Vector formats (svg/pdf) ignore DPI.', ...
                 'HorizontalAlignment','center','WordWrap','on','FontAngle','italic');
             note.BackgroundColor = [0.98 0.98 1.00];
             note.FontColor       = [0.10 0.20 0.50];
             note.Layout.Row      = 8; note.Layout.Column = [1 3];
 
             btnSave = uibutton(gl,'Text','Export','ButtonPushedFcn', @(~,~) onExport(), 'FontWeight','bold');
-            btnSave.Layout.Row = 9; btnSave.Layout.Column = 1;
-            btnCancel = uibutton(gl,'Text','Cancel','ButtonPushedFcn', @(~,~) delete(dlg));
-            btnCancel.Layout.Row = 9; btnCancel.Layout.Column = 3;
+            btnSave.Layout.Row = 9; 
+            % btnSave.Layout.Column = 1;
+            btnSave.Layout.Column = [1 3];
+
+            %%%%%% Remove cancel button, it is causing weird issue
+            % Basically, if the user clicks export, but doesn't select a folder in the browsing window
+            % (which means the user will need to press cancel)
+            % Then, if the user clicks cancel again in the export window
+            % All window will be sent to back ... 
+
+            % btnCancel = uibutton(gl,'Text','Cancel','ButtonPushedFcn', @(~,~) delete(dlg));
+            % btnCancel.Layout.Row = 9; btnCancel.Layout.Column = 3;
 
             function onExport()
                 try
@@ -1316,28 +1335,44 @@ classdef LFIAApp < handle
                     % Save dialog
                     [selectedFile, selectedFolder] = uiputfile( ...
                         {['*.' fmt],[upper(fmt) ' file']}, ...
-                        'Save calibration plot as...', ...
+                        'Save calibration plots as...', ...
                         suggestedName);
                     
                     if isequal(selectedFile,0)
+                        % Bring the main window to front first
+                        % self.bringToFront_()
+
+                        % % Then bring the export window to the front
+                        % oldStyle = dlg.WindowStyle;
+                        % dlg.WindowStyle = 'alwaysontop';
+                        % drawnow;
+                        % pause(0.02);                  % give the window manager a moment
+                        % dlg.WindowStyle = oldStyle;    % usually 'modal'
+                        % drawnow;
+                        self.bringDlgToFront_(dlg)
+
                         return; % user cancelled
                     end
 
-                    disp(selectedFile);
-                    disp(selectedFolder);
+                    %disp(selectedFile);
+                    %disp(selectedFolder);
+
+                    % To avoid double extensions like myPlot.png.png
+                    [~, selectedFileNameOnly, ~] = fileparts(selectedFile);
 
                     % Call Carl's export_data function
+                    self.setBusy_('Exporting plots...');
                     export_data( ...
                         self.x, ...
                         self.TestInt, ...
-                        self.GhostFlags, ...
+                        self.GhostFlags.final, ...
                         self.Export_xx, ...
                         self.Export_y_hat, ...
                         self.Export_lower_bound, ...
                         self.Export_upper_bound, ...
                         selectedFolder, ...
-                        selectedFile, ...
-                        unitsDd, ...
+                        selectedFileNameOnly, ...
+                        unitString, ...
                         W, ...
                         H, ...
                         fmt, ...
@@ -1353,7 +1388,7 @@ classdef LFIAApp < handle
                         self.Export_ldr_x, ...
                         self.Export_ldr_conc, ...
                         self.Export_overlay_LDR ...
-                    );
+                    );                    
 
                     % Persist ExportParams 
                     self.ExportParams = struct( ...
@@ -1362,10 +1397,23 @@ classdef LFIAApp < handle
                         'def_h',        H, ...
                         'export_format',fmt, ...
                         'resolution',   round(dpi));
+                    
+                    delete(dlg)
+
+                    fprintf('\nFinish!\n')
+                    self.bringToFront_();  
+                    self.setReady_('Export plots finished!');                  
 
                 catch ME
+                    % Bring the main window to front first
+                    self.bringDlgToFront_(dlg)
                     uialert(dlg, sprintf('Export failed:\n%s', ME.message), 'Export error');
+
+                    fprintf('\nExport failed: %s\n', ME.message)
+                    self.setReady_('Export plots Failed!');
                 end
+
+                
             end
             
 
@@ -1501,7 +1549,7 @@ classdef LFIAApp < handle
                 baseTitle = sprintf('%s: %s', self.PlotParams.figure_name, baseTitle);
             end
             self.PlotAxes.Title.Interpreter = 'none';
-            self.PlotAxes.Title.String = {baseTitle, 'not recalculated (press Run Pipeline)'};
+            self.PlotAxes.Title.String = {baseTitle, 'NOT recalculated (press Run Pipeline!)'};
 
 
             % Repaint only the calibration points (blue used vs grey outlier)
@@ -1737,7 +1785,7 @@ classdef LFIAApp < handle
                 % cla(self.PlotAxes);
                 cla(self.PlotAxes,'reset');      % full reset clears lines, legend, styles
                 legend(self.PlotAxes,'off');     % extra safety (handles lingering legends)
-                title(self.PlotAxes,'Final fit / confidence');
+                title(self.PlotAxes, sprintf('Final fit / confidence\n'));
                 xlabel(self.PlotAxes,'log10(x+1)');
                 ylabel(self.PlotAxes,'Intensity');
                 grid(self.PlotAxes,'on'); box(self.PlotAxes,'on');
@@ -1773,6 +1821,38 @@ classdef LFIAApp < handle
                 end     % often brings a uifigure to front
             end
         end
+
+        function bringDlgToFront_(self, dlg)
+            % Bring a dialog (uifigure or uiprogressdlg, etc.) to the front.
+
+            if nargin < 2 || isempty(dlg) || ~isvalid(dlg)
+                return;   % silently fail if no dialog passed
+            end
+
+            try
+                oldWS = self.UIFigure.WindowStyle;
+                oldDlgS = dlg.WindowStyle;
+
+                self.UIFigure.WindowStyle = 'alwaysontop';
+                dlg.WindowStyle = 'alwaysontop';
+
+                drawnow; 
+                pause(0.02);      
+                       % allow the window manager to process
+                self.UIFigure.WindowStyle = oldWS; % restore whatever it was ('normal' usually)
+                dlg.WindowStyle = oldDlgS;
+                
+                drawnow;
+            catch
+                % Fallbacks for older releases:
+                try
+                    show(self.UIFigure); 
+                    show(dlg);
+                end     % often brings a uifigure to front
+            end
+
+        end
+
     end
 
 

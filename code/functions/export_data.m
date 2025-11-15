@@ -22,11 +22,14 @@ function export_data(x, testInt, ghostFlags, xx, y_hat, lower_bound, upper_bound
 %   model_estimates.csv
 %   model_metadata.csv
 %   <figure_name>.<export_format>
-
+conc_unit = char(conc_unit); 
 % ---------- 0) Prep ----------
 if ~exist(export_path, 'dir')
     mkdir(export_path);
 end
+
+fprintf("Starting to export %s ...", figure_name);
+
 mask   = ~ghostFlags(:);
 x_tr   = log10(x(mask)+1);
 y_tr   = testInt(mask);

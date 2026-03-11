@@ -19,7 +19,8 @@ function [alpha_error, beta_error, export_path, figure_name, ...
 
     % ---------- Export settings ----------
     % Where to save CSVs and figures
-    base_dir    = 'C:\Users\sgadmin\Desktop\LIFA_image_analysis\';
+    % base_dir    = 'C:\Users\sgadmin\Desktop\LIFA_image_analysis';
+    base_dir    = 'C:\Users\carle\Projects';
     project_dir = 'Automated Analysis of LFIA strips';
     export_path = fullfile(base_dir, project_dir,'export');
     conc_unit = 'ng/mL';

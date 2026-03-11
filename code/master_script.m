@@ -4,64 +4,67 @@
 
 %% runFullPipeline.m
 % Master script for LFIA test‐line detection pipeline
-cd('C:\Users\ceskilds\OneDrive - Imperial College London\Documents\mydoc20220808\Publications\Automated Analysis of LFIA strips'); % project folder
+%cd('C:\Users\ceskilds\OneDrive - Imperial College London\Documents\mydoc20220808\Publications\Automated Analysis of LFIA strips'); % project folder
+cd('D:\Imperial\backup20251007\mydocs\Publications\Automated Analysis of LFIA strips');
 clear; close all; clc
 
+cd('code/functions/');
 [alpha_error, beta_error, export_path, figure_name, ...
           units_figure, w, h, export_format, resolution, conc_unit, overlay_LDR] = user_input();
 
-
 % 1) Load and crop raw strips + concentrations
 
-folder = '40nm_AUNP';
+% folder = '40nm_AUNP';
 % folder = '80nm_10_AuNP';
 % folder = '80nm_AuNP';
 % folder = '120nm_10_PtNC';
-% folder = 'Single LFIA Images';
+folder = 'Single LFIA Images';
 % folder = 'old_test_data';
 
-
-dataDir = ['data/raw_data/', folder];
+cd('../..')
+baseDir = cd;
+dataDir = [baseDir,'/data/raw_data/', folder];
+cd('code/functions');
 [rawStrips, x] = processLFIA(dataDir);
 numStrips = numel(rawStrips);
 
 % 2) Deskew each strip and build its mask
-cd('code/functions');
+
 maskThreshold = 30;
 minArea       = 1000;
 erosionRadius = 10;
 [rotatedStrips, stripMasks] = deskewStrips(rawStrips, maskThreshold, minArea, erosionRadius);
-cd('../..');
+
 
 % 3) Compute blank latent via SVD on zero‐conc strips
-cd('code/functions');
+
 preBlurSigma = 2;
 [blankLatent, blankMean] = computeBlankLatent(rotatedStrips, stripMasks, x, preBlurSigma, maskThreshold, minArea);
-cd('../..');
+
 
 % 4) Compute test‐line latent via SVD on top 30% strips
-cd('code/functions');
+
 [testlineLatent, brightMeanDefl] = computeTestlineLatent( ...
     rotatedStrips, stripMasks, x, ...
     blankLatent, blankMean, ...
     preBlurSigma, maskThreshold, minArea);
-cd('../..');
+
 
 % Step 5) Detect test‐line masks and obtain scoreMaps & peakColumns
-cd('code/functions');
+
 postBlurSigma = 2;
 [scoreMaps, testlineMasks, peakColumns, profiles, baselines, diffs, priorBins, priorRel, ghostFlags] = ...
          detectTestlineMasks( rotatedStrips, stripMasks, x, ...
                               blankLatent, blankMean, ...
                               testlineLatent, brightMeanDefl, ...
                               postBlurSigma, maskThreshold, minArea);
-cd('../..');
+
 
 % Step 6) Standardize test‐line masks
-cd('code/functions');
+
 [stdTestlineMasks, windowScoresList, bestCols] = standardizeTestlineMask( ...
     testlineMasks, scoreMaps, ghostFlags, x);
-cd('../..');
+
 
 N = numel(stdTestlineMasks);
 testInt = nan(N,1);
@@ -74,7 +77,7 @@ for i = 1:N
         testInt(i) = mean( S(M) );
     end
 end
-
+cd('../..');
 %% GP regression modelling
 xx = linspace(log10(0+1), max(log10(x+1)),1000)';
 % Define kernel

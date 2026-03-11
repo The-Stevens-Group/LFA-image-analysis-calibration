@@ -1,7 +1,7 @@
 function [testlineLatent, brightMeanDefl] = computeTestlineLatent(rotatedStrips, stripMasks, x, blankLatent, blankMean, preBlurSigma, maskThreshold, minArea)
 % computeTestlineLatent  Extracts a “test‐line” latent via SVD on top‐30% strips.
 %
-%   [testlineLatent, brightMeanDefl] = computeTestlineLatent(...
+%   [testlineLatent, brightMeanDefl] = computeTestlineLatent( ...
 %       rotatedStrips, stripMasks, x, blankLatent, blankMean, ...
 %       preBlurSigma, maskThreshold, minArea)
 %
@@ -29,20 +29,20 @@ function [testlineLatent, brightMeanDefl] = computeTestlineLatent(rotatedStrips,
         error(['Insufficient inputs. ', ...
                'Provide rotatedStrips, stripMasks, x, blankLatent, and blankMean.']);
     end
+
     % Set default values if not provided
-    if nargin < 6 || isempty(preBlurSigma)
-        preBlurSigma = 2;
-    end
-    if nargin < 7 || isempty(maskThreshold)
-        maskThreshold = 30;
-    end
-    if nargin < 8 || isempty(minArea)
-        minArea = 1000;
-    end
+    if nargin < 6 || isempty(preBlurSigma),  preBlurSigma  = 2;    end
+    if nargin < 7 || isempty(maskThreshold), maskThreshold = 30;   end
+    if nargin < 8 || isempty(minArea),       minArea       = 1000; end
 
     N = numel(x);
     if N ~= numel(rotatedStrips) || N ~= numel(stripMasks)
         error('Length of x, rotatedStrips, and stripMasks must all match.');
+    end
+
+    % Basic shape checks for blank latent inputs
+    if ~isequal(size(blankLatent), [3, 1]) || ~isequal(size(blankMean), [1, 3])
+        error('blankLatent must be 3x1 and blankMean must be 1x3.');
     end
 
     % Determine indices of top 30% highest‐concentration strips
@@ -61,29 +61,29 @@ function [testlineLatent, brightMeanDefl] = computeTestlineLatent(rotatedStrips,
         end
 
         % 1) Pre‐blur grayscale and refine mask
-        grayImg   = imgaussfilt(rgb2gray(Img), preBlurSigma);
+        grayImg     = imgaussfilt(rgb2gray(Img), preBlurSigma);
         maskRefined = (grayImg > maskThreshold) & maskStrip;
         maskRefined = imfill(maskRefined, 'holes');
         maskRefined = bwareaopen(maskRefined, minArea);
 
+        if ~any(maskRefined(:))
+            continue
+        end
+
         % 2) Extract RGB pixels under the refined mask
-        pixelMat    = reshape(Img, [], 3);            % (h*w)×3
-        maskedPixels = pixelMat(maskRefined, :);      % P×3, where P = number of mask pixels
+        pixelMat     = reshape(Img, [], 3);            % (h*w)×3
+        maskedPixels = pixelMat(maskRefined(:), :);    % P×3
 
         % 3) Accumulate
         brightPixels = [brightPixels; maskedPixels];
     end
 
     if isempty(brightPixels)
-        error('No pixels found in top‐30% strips. Check inputs or threshold parameters.');
+        error('No pixels found in top‐30%% strips. Check inputs or threshold parameters.');
     end
 
     % Convert to double in [0,1] range
     brightMat = im2double(brightPixels);  % (totalBrightPixels)×3
-
-    %%%%%%%%%%%%%%%%%%%%%
-%     brightMat = brightMat-mean(brightMat,2);
-    %%%%%%%%%%%%%%%%%%%%%%%
 
     % 4) Center by blank mean
     brightCentered = brightMat - blankMean;  % subtract blankMean (1×3)
@@ -98,6 +98,6 @@ function [testlineLatent, brightMeanDefl] = computeTestlineLatent(rotatedStrips,
     brightNorm2 = brightDeflated - brightMeanDefl;
 
     % 8) Perform SVD to obtain the test‐line latent
-    [~, ~, V2] = svd(brightNorm2, 'econ');  % returns U*S*V2'
-    testlineLatent = V2(:, 1);             % first principal component (3×1)
+    [~, ~, V2] = svd(brightNorm2, 'econ');
+    testlineLatent = V2(:, 1);  % first principal component (3×1)
 end

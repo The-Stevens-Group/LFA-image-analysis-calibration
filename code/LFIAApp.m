@@ -437,7 +437,7 @@ classdef LFIAApp < handle
                     & ~(self.GhostFlags.override==-1);
 
                 % Keep existing downstream code working: use local ghostFlags = final
-                ghostFlags = self.GhostFlags.final;
+%                 ghostFlags = self.GhostFlags.final;
 
                 
                 % Compute intensities
@@ -458,7 +458,6 @@ classdef LFIAApp < handle
                 % GP fit
                 self.setBusy_('Fitting GP with heteroscedastic noise...');disp("Fitting GP with heteroscedastic noise...");
 
-                xx = linspace(log10(0+1), max(log10(self.x+1)),1000)';
                 % Define kernel
                 kernel = @(xi,xj,theta) theta(2)^2 * exp(-0.5 * (xi - xj').^2 / theta(1)^2);
 
@@ -495,23 +494,31 @@ classdef LFIAApp < handle
                 ghostMaskAllFinite  = ghostMaskAll & isfinite(self.TestInt(:));
                 ghostIdxsFinite     = find(ghostMaskAllFinite);
 
-
-                [y_hat, CI, theta_main_hat, theta_aux_hat, var_total] = GP_heteroscedasticity( ...
+                xx = linspace(log10(0+1), max(log10(self.x(usedMask)+1)),1000)';
+                [y_hat, CI, theta_main_hat, theta_aux_hat, var_total,~] = GP_heteroscedasticity( ...
                     log10(self.x(usedMask)+1), self.TestInt(usedMask), kernel, xx, alpha_error);
 
                 lower_bound = y_hat-CI;
                 upper_bound = y_hat+CI;
 
-                mn_blank = y_hat(1);
-                std_blank = sqrt(var_total(1));
-                LC = y_hat(1) + CI(1);
-                LoD = min(xx(LC<(y_hat - norminv(1-beta_error/2).*sqrt(var_total))));
+                % Blank distribution (assumed to be the first grid point xx(1))
+                mu_blank = y_hat(1);
+                sd_blank = sqrt(var_total(1));                 % predictive SD at blank
+                
+                % Critical level LC in score space: P(Y > LC | blank) = alpha_error
+                LC = mu_blank + norminv(1 - alpha_error) * sd_blank;
+                
+                % Detection power curve as a function of concentration grid xx
+                sd_y      = sqrt(var_total);                  % predictive SD at each xx
+                power_det = 1 - normcdf( (LC - y_hat) ./ sd_y );  % P(Y > LC | c)
+
+                % LoD = smallest concentration where power >= 1 - beta_error
+                idx_LoD = find(power_det >= 1 - beta_error, 1, 'first');
+                LoD     = xx(idx_LoD);   % note: LoD is on the same (log10) scale as xx
                 
                 % Estimate Linear Dynamic Range (LDR)
                 [ldr_conc, ldr_x, idx_range, info_ldr] = estimate_LDR( ...
                     xx, y_hat, var_total, ...
-                    'Monotone', true, ...
-                    'Smooth', 0, ...
                     'LoD_x', LoD);
 
                 % Plot
@@ -539,7 +546,7 @@ classdef LFIAApp < handle
                 % PLOT the blue markers and keep the handle
                 pnt_h = plot(self.PlotAxes, log10(self.x(usedMask)+1), testInt(usedMask), 'o', ...
                     'MarkerFaceColor', col.blue, 'MarkerEdgeColor','k', ...
-                    'MarkerSize', MS, 'LineWidth', 0.5, 'DisplayName','Calibration (used)');
+                    'MarkerSize', MS, 'LineWidth', 0.5, 'DisplayName','Calibration');
 
                 % Make only these markers clickable
                 set(pnt_h, 'HitTest', 'on', 'PickableParts', 'all', ...
@@ -572,7 +579,7 @@ classdef LFIAApp < handle
                 % --- plot ghosts (grey), only those with plottable intensities ---
                 pntg_h = plot(self.PlotAxes, log10(self.x(ghostIdxsFinite)+1), self.TestInt(ghostIdxsFinite), 's', ...
                     'MarkerFaceColor',[0.8 0.8 0.8], 'MarkerEdgeColor','k', ...
-                    'MarkerSize', MS, 'LineWidth', 0.5, 'DisplayName','Calibration (outlier)');
+                    'MarkerSize', MS, 'LineWidth', 0.5, 'DisplayName','Outlier');
 
                 set(pntg_h, 'HitTest','on','PickableParts','all', ...
                     'ButtonDownFcn', @(s,e) self.onCalibrationMarkerClick_(s,e), ...
@@ -611,7 +618,7 @@ classdef LFIAApp < handle
                             [ldr_x(1) ldr_x(2) ldr_x(2) ldr_x(1)], ...
                             [ax_lim(3) ax_lim(3) ax_lim(4) ax_lim(4)], ...
                             col.ldrFill, ...
-                            'FaceAlpha', 0.35, 'EdgeColor','none', 'DisplayName','LDR');
+                            'FaceAlpha', 0.35, 'EdgeColor','none', 'DisplayName','QDR');
                         uistack(hp,'bottom');
                 
                         % end markers
@@ -623,6 +630,8 @@ classdef LFIAApp < handle
                 end
 
                 legend(self.PlotAxes, 'Location','northwest','Box','on');
+                uistack(pntg_h, 'top');
+                uistack(pnt_h, 'top')
 
                 hold(self.PlotAxes,'off');
                 grid(self.PlotAxes,'on'); 
@@ -638,7 +647,7 @@ classdef LFIAApp < handle
                 end
                 xlabel(self.PlotAxes,['Conc [', conc_unit, ']']);
                 setNiceLogTicks(self.PlotAxes, self.x(usedMask));
-                ylabel(self.PlotAxes,'Intensity');
+                ylabel(self.PlotAxes,'Test line intensity [a.u.]');
 
                 % Buffer some variables to support Carl's export_data function
                 self.Export_xx            = xx;
@@ -1595,8 +1604,8 @@ classdef LFIAApp < handle
             if isempty(ax) || ~isvalid(ax) || isempty(self.x), return; end
 
             % Remove previous point layers (keep GP/CI/LDR etc.)
-            delete(findall(ax,'Type','line','-and','DisplayName','Calibration (used)'));
-            delete(findall(ax,'Type','line','-and','DisplayName','Calibration (outlier)'));
+            delete(findall(ax,'Type','line','-and','DisplayName','Calibration'));
+            delete(findall(ax,'Type','line','-and','DisplayName','Outlier'));
 
             % Build masks from grouped struct: use the FINAL ghost mask
             N  = numel(self.x);
@@ -1623,7 +1632,7 @@ classdef LFIAApp < handle
             % USED (blue circles) — clickable
             pnt_h = plot(ax, log10(self.x(usedMask)+1), y_used, 'o', ...
                 'MarkerFaceColor', col.blue, 'MarkerEdgeColor','k', ...
-                'MarkerSize', 6, 'LineWidth', 0.5, 'DisplayName','Calibration (used)');
+                'MarkerSize', 6, 'LineWidth', 0.5, 'DisplayName','Calibration');
 
             set(pnt_h, 'HitTest','on','PickableParts','all', ...
                 'ButtonDownFcn', @(s,e) self.onCalibrationMarkerClick_(s,e), ...
@@ -1640,7 +1649,7 @@ classdef LFIAApp < handle
             ghostIdxs = find(ghostMask);
             pntg_h = plot(ax, log10(self.x(ghostMask)+1), y_ghost, 's', ...
                 'MarkerFaceColor',[0.8 0.8 0.8], 'MarkerEdgeColor','k', ...
-                'MarkerSize', 6, 'LineWidth', 0.5, 'DisplayName','Calibration (outlier)');
+                'MarkerSize', 6, 'LineWidth', 0.5, 'DisplayName','Outlier');
 
             % Make them clickable & share same callback
             set(pntg_h, 'HitTest','on','PickableParts','all', ...

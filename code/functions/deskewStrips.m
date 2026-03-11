@@ -17,12 +17,6 @@ function [rotatedStrips, rotatedMasks] = deskewStrips(rawStrips, maskThreshold, 
 %     1) Build a preliminary mask to compute orientation.
 %     2) Compute orientation from that mask, rotate the RGB image by –Orientation.
 %     3) On the rotated image, rebuild the mask (threshold → fill → remove small → erode).
-%
-%   Example:
-%     maskThreshold = 30;
-%     minArea       = 1000;
-%     erosionRadius = 10;
-%     [rotStrips, rotMasks] = deskewStrips(rawStrips, maskThreshold, minArea, erosionRadius);
 
     N = numel(rawStrips);
     rotatedStrips = cell(N, 1);
@@ -45,11 +39,14 @@ function [rotatedStrips, rotatedMasks] = deskewStrips(rawStrips, maskThreshold, 
         maskRaw   = bwareaopen(maskRaw, minArea);
         maskRaw   = imerode(maskRaw, seErode);
 
+        % Keep only the largest connected component to ensure scalar Orientation
+        maskRaw = bwareafilt(maskRaw, 1);
+
         props = regionprops(maskRaw, 'Orientation');
         if isempty(props)
             thetaDeg = 0;
         else
-            thetaDeg = props.Orientation;  % CCW degrees from horizontal
+            thetaDeg = props.Orientation;  % scalar degrees from horizontal
         end
 
         % STEP 2: Rotate the RGB image by –thetaDeg to deskew
@@ -62,6 +59,10 @@ function [rotatedStrips, rotatedMasks] = deskewStrips(rawStrips, maskThreshold, 
         maskRot   = imfill(maskRot, 'holes');
         maskRot   = bwareaopen(maskRot, minArea);
         maskRot   = imerode(maskRot, seErode);
+
+        % Keep only the largest component for a clean strip mask
+        maskRot = bwareafilt(maskRot, 1);
+
         rotatedMasks{i} = maskRot;
     end
 end

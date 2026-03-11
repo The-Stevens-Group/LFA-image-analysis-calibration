@@ -14,6 +14,11 @@ function [stdTestlineMasks, windowScoresList, bestCols] = standardizeTestlineMas
 
     N = numel(testlineMasks);
 
+    % ---- Input length checks (prevents silent misalignment) ----
+    assert(numel(scoreMaps)  == N, 'standardizeTestlineMask: scoreMaps must have N cells.');
+    assert(numel(ghostFlags) == N, 'standardizeTestlineMask: ghostFlags must have length N.');
+    assert(numel(x)          == N, 'standardizeTestlineMask: x must have length N.');
+
     %% ----- Pool Wstd and Hstd from top 30% by x -----
     validIdx = find(~isnan(x));
     if isempty(validIdx)
@@ -59,9 +64,15 @@ function [stdTestlineMasks, windowScoresList, bestCols] = standardizeTestlineMas
     for i = 1:N
         S    = scoreMaps{i};
         Mdet = testlineMasks{i};
+
+        % ---- Robust empty handling: ensure output mask matches score map size if available ----
         if isempty(S) || isempty(Mdet)
-            stdTestlineMasks{i} = false(size(Mdet));
-            windowScoresList{i} = [];
+            if ~isempty(S)
+                stdTestlineMasks{i} = false(size(S));
+            else
+                stdTestlineMasks{i} = false(size(Mdet));
+            end
+            windowScoresList{i} = NaN;
             bestCols(i) = NaN;
             continue
         end
@@ -79,8 +90,10 @@ function [stdTestlineMasks, windowScoresList, bestCols] = standardizeTestlineMas
 
         % ---- Vertical placement: center of detector rows; fixed Hstd ----
         detRows = find(any(Mdet,2));
-        if isempty(detRows), centerMask = round(Hi/2);
-        else,                centerMask = round((min(detRows)+max(detRows))/2);
+        if isempty(detRows)
+            centerMask = round(Hi/2);
+        else
+            centerMask = round((min(detRows)+max(detRows))/2);
         end
         rStart = max(1, min(centerMask - floor(Hstd/2), Hi - Hstd + 1));
         rEnd   = rStart + Hstd - 1;
@@ -95,7 +108,12 @@ function [stdTestlineMasks, windowScoresList, bestCols] = standardizeTestlineMas
 
         % Objective profile (flip for ghosts to seek troughs)
         objProf = colProf;
-        if isGhost, objProf = -objProf; end
+        if isGhost
+            objProf = -objProf;
+        end
+
+        % ---- Robustness: avoid NaNs/Infs breaking cumsum/areas ----
+        objProf(~isfinite(objProf)) = 0;
 
         % ---- Fixed window width for ALL strips ----
         W = min(Wstd, Wi);                         % guard if image narrower

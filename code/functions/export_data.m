@@ -30,7 +30,10 @@ if ~exist(export_path, 'dir')
     mkdir(export_path);
 end
 
-fprintf("Starting to export %s ...", figure_name);
+%fprintf("Starting to export %s ...", figure_name);
+fprintf('[%s] Starting to export %s ...\n', ...
+        string(datetime('now','Format','yyyy-MM-dd HH:mm:ss')), ...
+        figure_name);
 
 mask   = ~ghostFlags(:);
 x_tr   = log10(x(mask)+1);

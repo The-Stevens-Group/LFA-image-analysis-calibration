@@ -271,6 +271,8 @@ classdef LFIAApp < handle
 
             % clear previous stuff
             self.clearAllState_()
+            disp("[" + string(datetime('now','Format','yyyy-MM-dd HH:mm:ss')) + ...
+                "] Loading, please don't press anything...");
 
             self.ImageDir = string(d);
             self.DataField.Value = char(self.ImageDir);
@@ -923,11 +925,12 @@ classdef LFIAApp < handle
 
                 % ---- Build the figure with three stacked axes ----
                 f = uifigure('Name', sprintf('Strip details – %s', selName), ...
-                            'Position', [120 120 820 900]);
+                            'Position', [120 120 820 650]);
 
                 % Layout via uigridlayout for clean sizing
                 gl = uigridlayout(f,[3 1]);
-                gl.RowHeight = {300, 300, 200};
+                %gl.RowHeight = {300, 300, 200};
+                gl.RowHeight = {'0.8x','0.8x','0.8x'};
                 gl.ColumnWidth = {'1x'};
 
                 ax1 = uiaxes(gl); ax1.Layout.Row = 1; ax1.Layout.Column = 1;

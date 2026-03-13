@@ -13,8 +13,8 @@ function export_data(x, testInt, ghostFlags, xx, y_hat, lower_bound, upper_bound
 %   xx, y_hat, lower_bound, upper_bound : model grid and predictions
 %   export_path, figure_name, units_figure, w, h, export_format, resolution
 %   LC, LoD : limits to draw & export
-%   theta_main_hat : [l_main; sigma_f_main]
-%   theta_aux_hat  : [l_aux; sigma_f_aux; sigma_n_aux]
+%   theta_main_hat : [l_main; sigma_f_main; sn]
+%   theta_aux_hat  : [l_aux; sigma_f_aux]
 %   kernel : @(X1,X2,theta) -> K
 %
 % Output files:
@@ -22,8 +22,9 @@ function export_data(x, testInt, ghostFlags, xx, y_hat, lower_bound, upper_bound
 %   model_estimates.csv
 %   model_metadata.csv
 %   <figure_name>.<export_format>
-conc_unit = char(conc_unit); 
 %   <figure_name>_overlay_outliers.<export_format> (if any outliers)
+
+conc_unit = char(conc_unit);
 
 % ---------- 0) Prep ----------
 if ~exist(export_path, 'dir')
@@ -111,7 +112,11 @@ plot(ha_print, log10(x(mask)+1), testInt(mask), 'o', ...
     'MarkerFaceColor', col.blue, 'MarkerEdgeColor','k', ...
     'MarkerSize', MS, 'LineWidth', 0.5, 'DisplayName','Calibration');
 
-% overlay figure: outliers (if any)
+% outlier-overlay figure: calibration points + outliers
+plot(ha_out_print, log10(x(mask)+1), testInt(mask), 'o', ...
+    'MarkerFaceColor', col.blue, 'MarkerEdgeColor','k', ...
+    'MarkerSize', MS, 'LineWidth', 0.5, 'DisplayName','Calibration');
+
 if any(~mask)
     plot(ha_out_print, log10(x(~mask)+1), testInt(~mask), 's', ...
         'MarkerFaceColor', col.out, 'MarkerEdgeColor','k', ...
@@ -135,7 +140,7 @@ fill(ha_out_print, [xx; flipud(xx)], [lower_bound; flipud(upper_bound)], ...
 ax_lim = not_so_tight('Y', ha_print);
 ax_lim_out = not_so_tight('Y', ha_out_print);
 
-% ---------- Linear Dynamic Range (LDR) overlay ----------
+% ---------- Quantifiable Dynamic Range (QDR) overlay ----------
 if overlay_LDR && exist('ldr_x','var') && all(isfinite(ldr_x))
     % shaded band (behind points/CI)
     hp = patch(ha_print, ...
@@ -211,9 +216,12 @@ close(hf_out_print);
 
 end
 
+
 % ===== Local helper: in-sample GP predictions with fixed hyperparameters =====
 function y_fit = gp_in_sample_fit(x_raw, y_raw, kernel, theta_main_hat)
-% Standardize
+% In-sample GP predictions with fixed hyperparameters
+% theta_main_hat = [l; sf; sn]
+
 mu_x = mean(x_raw, 1);
 sx   = std(x_raw, 0, 1);  sx(sx==0) = 1;
 x_s  = (x_raw - mu_x) ./ sx;
@@ -224,24 +232,14 @@ y_s  = (y_raw - mu_y) / sy;
 
 N = size(x_s,1);
 
-% Heteroscedastic diagonal from replicates
-sigma_y  = nan(N,1);
-ux = unique(x_s, 'rows');
-for i = 1:size(ux,1)
-    idx = ismember(x_s, ux(i,:), 'rows');
-    replicate_s = std(y_s(idx));
-    if replicate_s < 1e-6, replicate_s = 1e-6; end
-    sigma_y(idx) = replicate_s;
-end
-sigma_y2 = sigma_y.^2;
-
-% GP linear solves with fixed theta
-K   = kernel(x_s, x_s, theta_main_hat) + diag(sigma_y2) + 1e-5*eye(N);
-L   = chol(K, 'lower');
-al  = L' \ (L \ y_s);
+% Use optimised sn from theta, pass only [l; sf] to kernel
+sn = theta_main_hat(3);
+K  = kernel(x_s, x_s, theta_main_hat(1:2)) + sn^2 * eye(N) + 1e-6*eye(N);
+L  = chol(K, 'lower');
+al = L' \ (L \ y_s);
 
 % Predict at training inputs
-Kxx = kernel(x_s, x_s, theta_main_hat);
+Kxx     = kernel(x_s, x_s, theta_main_hat(1:2));
 y_fit_s = Kxx * al;
 
 % De-standardize

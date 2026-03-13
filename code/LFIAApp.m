@@ -63,6 +63,7 @@ classdef LFIAApp < handle
 
         StdTestlineMasks cell = {}   % Mx1 cell, each logical mask in STRIP coords
         ScoreMaps        cell = {}   % Mx1 cell, each 2D double score map (same size as strip)
+        ScoreMapCLim     double = []   % [global_min, global_max] for consistent color scaling
         GhostFlags struct = struct('auto',[],'override',[],'final',[])
 
         % User-configurable parameters for plotting
@@ -428,6 +429,10 @@ classdef LFIAApp < handle
 
                 self.StdTestlineMasks = stdTestlineMasks;
                 self.ScoreMaps = scoreMaps;
+                % Global score map range for consistent color scaling
+                allVals = cellfun(@(S) [min(S(:)); max(S(:))], scoreMaps, 'UniformOutput', false);
+                allVals = cell2mat(allVals);
+                self.ScoreMapCLim = [min(allVals), max(allVals)];
                 self.GhostFlags.auto = logical(ghostFlags);
 
                 N = numel(self.GhostFlags.auto);
@@ -956,6 +961,9 @@ classdef LFIAApp < handle
 
                 % --- Subplot 2: score map with bbox ---
                 imagesc(ax2, scoreMap); axis(ax2,'image');
+                if ~isempty(self.ScoreMapCLim)
+                    clim(ax2, self.ScoreMapCLim);
+                end
                 title(ax2, ['Smoothed Score Map' titleSuffix]);
                 if hasMask
                     hold(ax2,'on');

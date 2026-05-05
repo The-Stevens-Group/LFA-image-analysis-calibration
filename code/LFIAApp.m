@@ -159,7 +159,10 @@ classdef LFIAApp < handle
     methods (Access = private)
         function buildUI_(self)
             % --- Figure ---
-            self.UIFigure = uifigure('Name','LFIA Pipeline','Position',[60 60 1820 720]);
+            scrsz = get(groot, 'ScreenSize');
+            pos = [1,100,scrsz(3), scrsz(4)-150];
+            self.UIFigure = uifigure('Name','LFIA Pipeline','Position',pos);
+%             self.UIFigure = uifigure('Name','LFIA Pipeline','Position',[60 60 1820 720]);
             % flip the figure pointer to 'hand'
             self.UIFigure.WindowButtonMotionFcn = @(src,evt) self.onPointerMove_(src,evt);
             
@@ -929,8 +932,13 @@ classdef LFIAApp < handle
                 end
 
                 % ---- Build the figure with three stacked axes ----
+                scrsz = get(groot, 'ScreenSize');
+                pos = [1, 100, scrsz(3)*0.7, scrsz(4)-150];
                 f = uifigure('Name', sprintf('Strip details – %s', selName), ...
-                            'Position', [120 120 820 650]);
+                           'Position', pos);
+
+                %f = uifigure('Name', sprintf('Strip details – %s', selName), ...
+                %            'Position', [120 120 820 650]);
 
                 % Layout via uigridlayout for clean sizing
                 gl = uigridlayout(f,[3 1]);

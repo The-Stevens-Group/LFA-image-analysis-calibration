@@ -26,6 +26,12 @@ classdef LFIAApp < handle
         SettingsButton matlab.ui.control.Button
         ExportButton matlab.ui.control.Button
 
+        WindowParams struct = struct( ...
+            'windows_bar_ofst', 100, ...
+            'height_ofst', 150, ...
+            'width_porp', 0.7 ...
+        );
+
 
         % Header row (row 2): navigator hint + global status
         NavHintLabel matlab.ui.control.Label % over navigator
@@ -70,6 +76,7 @@ classdef LFIAApp < handle
         PlotParams struct = struct( ...
             'alpha_error', 0.05, ...
             'beta_error',  0.05, ...
+            'max_cv', 0.2, ...
             'figure_name', 'Calibration', ...
             'conc_unit', 'ng/mL', ...
             'overlay_LDR', true ...
@@ -119,6 +126,7 @@ classdef LFIAApp < handle
 
         Export_alpha_error double = -Inf
         Export_beta_error double = -Inf
+        Export_max_cv double = -Inf
 
         Export_overlay_LDR logical = false
         Export_figure_name string = ''
@@ -160,7 +168,9 @@ classdef LFIAApp < handle
         function buildUI_(self)
             % --- Figure ---
             scrsz = get(groot, 'ScreenSize');
-            pos = [1,100,scrsz(3), scrsz(4)-150];
+
+            wp = self.WindowParams;
+            pos = [1, wp.windows_bar_ofst, scrsz(3), scrsz(4)-wp.height_ofst];
             self.UIFigure = uifigure('Name','LFIA Pipeline','Position',pos);
 %             self.UIFigure = uifigure('Name','LFIA Pipeline','Position',[60 60 1820 720]);
             % flip the figure pointer to 'hand'
@@ -479,6 +489,7 @@ classdef LFIAApp < handle
                 p = self.PlotParams;
                 alpha_error   = p.alpha_error;
                 beta_error    = p.beta_error;
+                max_cv        = p.max_cv;
                 %export_path   = p.export_path;
                 figure_name   = p.figure_name;
                 %units_figure  = p.units_figure;
@@ -529,7 +540,8 @@ classdef LFIAApp < handle
                 % Estimate Linear Dynamic Range (LDR)
                 [ldr_conc, ldr_x, idx_range, info_ldr] = estimate_LDR( ...
                     xx, y_hat, var_total, ...
-                    'LoD_x', LoD);
+                    'LoD_x', LoD, ...
+                    'MaxCV', max_cv);
 
                 % Plot
                 % --- Colorblind-safe palette & styles ---
@@ -679,6 +691,7 @@ classdef LFIAApp < handle
                 % when user click export
                 self.Export_alpha_error   = alpha_error;
                 self.Export_beta_error    = beta_error;
+                self.Export_max_cv         = max_cv;
                 self.Export_overlay_LDR   = overlay_LDR;
                 self.Export_figure_name   = figure_name;
                 self.Export_conc_unit     = conc_unit;
@@ -932,8 +945,9 @@ classdef LFIAApp < handle
                 end
 
                 % ---- Build the figure with three stacked axes ----
+                wp = self.WindowParams;
                 scrsz = get(groot, 'ScreenSize');
-                pos = [1, 100, scrsz(3)*0.7, scrsz(4)-150];
+                pos = [1, wp.windows_bar_ofst, scrsz(3)*wp.width_porp, scrsz(4)-wp.height_ofst];
                 f = uifigure('Name', sprintf('Strip details – %s', selName), ...
                            'Position', pos);
 
@@ -1080,7 +1094,7 @@ classdef LFIAApp < handle
 
             % Desired size of the new dialog
             dlgWidth = 400;
-            dlgHeight = 300;
+            dlgHeight = 350;
 
             dlgX = mainPos(1) + mainPos(3) - dlgWidth - 20;
             dlgY = mainPos(2) + (mainPos(4) - dlgHeight)/2;
@@ -1091,7 +1105,7 @@ classdef LFIAApp < handle
                'WindowStyle', 'modal', 'Resize', 'off');
 
 
-            gl = uigridlayout(dlg,[7 3]);
+            gl = uigridlayout(dlg,[8 3]);
             gl.RowHeight    = repmat({32},1,12);
             gl.ColumnWidth  = {'1x', 10, 90};
             gl.Padding      = [12 12 12 12];
@@ -1161,10 +1175,11 @@ classdef LFIAApp < handle
             % --- Fields ---
             [~, alphaEd ] = addNum(1, 'Alpha error (e.g., 0.05 → 0.95 CI)', p.alpha_error);
             [~, betaEd  ] = addNum(2, 'Beta error (e.g., 0.05)', p.beta_error);
-            [~, concEd  ] = addText(3, 'Concentration unit', p.conc_unit);
+            [~, max_cvEd  ] = addNum(3, 'Max CV (e.g., 0.2)', p.max_cv);
+            [~, concEd  ] = addText(4, 'Concentration unit', p.conc_unit);
             %[~, unitsDd ] = addDrop(4, 'Figure units', {'centimeters','inches','pixels'}, p.units_figure);
-            [~, nameEd  ] = addText(4, 'Figure base name', p.figure_name);
-            [~, ldrCb   ] = addCheck(5,'  Overlay LDR ', p.overlay_LDR);
+            [~, nameEd  ] = addText(5, 'Figure base name', p.figure_name);
+            [~, ldrCb   ] = addCheck(6,'  Overlay LDR ', p.overlay_LDR);
 
             note = uilabel(gl, ...
                 'Text', 'Changes to these settings require rerunning the pipeline to take effect.', ...
@@ -1175,20 +1190,21 @@ classdef LFIAApp < handle
             % gentle “note” styling
             note.BackgroundColor = [1.00 0.97 0.85];   % light warm yellow
             note.FontColor       = [0.40 0.30 0.00];   % dark amber
-            note.Layout.Row      = 6;
+            note.Layout.Row      = 7;
             note.Layout.Column   = [1 3];
 
             % Buttons row
             btnSave = uibutton(gl,'Text','Save & Exit','ButtonPushedFcn', @(~,~) onSaveConfig(), 'FontWeight', 'bold');
-            btnSave.Layout.Row=7; btnSave.Layout.Column=1;
+            btnSave.Layout.Row=8; btnSave.Layout.Column=1;
             btnCancel = uibutton(gl,'Text','Cancel','ButtonPushedFcn', @(~,~) delete(dlg));
-            btnCancel.Layout.Row=7; btnCancel.Layout.Column=3;
+            btnCancel.Layout.Row=8; btnCancel.Layout.Column=3;
 
 
             function onSaveConfig()
                 % Read & validate
                 a = alphaEd.Value;  
                 b = betaEd.Value;
+                max_cv = max_cvEd.Value;
 
                 if ~isscalar(a) || a<=0 || a>=1
                     uialert(dlg,'Significance level for CI must be in (0,1).','Invalid value'); return;
@@ -1201,6 +1217,7 @@ classdef LFIAApp < handle
                 self.PlotParams = struct( ...
                     'alpha_error', a, ...
                     'beta_error',  b, ...
+                    'max_cv', max_cv, ...
                     'figure_name', nameEd.Value, ...
                     'conc_unit', concEd.Value, ...
                     'overlay_LDR', logical(ldrCb.Value) ...
@@ -1412,6 +1429,7 @@ classdef LFIAApp < handle
                         self.Export_kernel, ...
                         self.Export_alpha_error, ...
                         self.Export_beta_error, ...
+                        self.Export_max_cv, ...
                         self.Export_conc_unit, ...
                         self.Export_ldr_x, ...
                         self.Export_ldr_conc, ...
@@ -1786,6 +1804,7 @@ classdef LFIAApp < handle
 
             self.Export_alpha_error   = -Inf;
             self.Export_beta_error    = -Inf;
+            self.Export_max_cv        = -Inf;
             self.Export_overlay_LDR   = false;
             self.Export_figure_name   = '';
             self.Export_conc_unit = '';

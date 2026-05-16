@@ -29,7 +29,7 @@ function [ldr_conc, ldr_x, idx_range, metrics] = estimate_LDR(xx, y_hat, var_y, 
 
     % --- 1. Parse inputs ---
     p = inputParser;
-    addParameter(p, 'MaxCV',     0.20);
+    addParameter(p, 'MaxCV',     0.8);
     addParameter(p, 'LoD_x',     -Inf);
     addParameter(p, 'MinPoints', 3);
     addParameter(p, 'Alpha',     0.05);

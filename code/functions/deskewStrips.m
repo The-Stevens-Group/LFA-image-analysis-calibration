@@ -1,5 +1,5 @@
 function [rotatedStrips, rotatedMasks] = deskewStrips(rawStrips, maskThreshold, minArea, erosionRadius)
-% deskewStrips  Deskews each LFIA strip and builds a mask for the rotated image
+% deskewStrips  Deskews each LFA strip and builds a mask for the rotated image
 %
 %   [rotatedStrips, rotatedMasks] = deskewStrips(rawStrips, maskThreshold, minArea, erosionRadius)
 %

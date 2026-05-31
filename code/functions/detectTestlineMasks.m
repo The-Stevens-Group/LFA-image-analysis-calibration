@@ -1,4 +1,4 @@
-function [scoreMaps, testlineMasks, peakColumns, profiles, baselines, diffs, priorBins, priorRel, ghostFlags] = detectTestlineMasks( ...
+function [scoreMaps, testlineMasks, peakColumns, profiles, baselines, diffs, priorBins, priorRel, outlierFlags] = detectTestlineMasks( ...
     rotatedStrips, stripMasks, x, ...
     blankLatent, blankMean, ...
     testlineLatent, brightMeanDefl, ...
@@ -22,7 +22,7 @@ diffs         = cell(N,1);
 testlineMasks = cell(N,1);
 rawMasks      = cell(N,1);
 
-ghostFlags   = false(N,1);
+outlierFlags   = false(N,1);
 peakColumns  = nan(N,1);
 
 % Default prior (will be overwritten if we can estimate from data)
@@ -164,9 +164,9 @@ else
 end
 
 m        = 3;
-ghostThr = m * max(sigmaBase, eps);
+outlierThr = m * max(sigmaBase, eps);
 
-%% STEP 3: detect masks & ghost flags
+%% STEP 3: detect masks & outlier flags
 valleyFrac  = 0.80;
 
 for i = 1:N
@@ -209,9 +209,9 @@ for i = 1:N
     pk = midx + cS - 1;
     peakColumns(i) = pk;
 
-    % ghost flag if inverted trough deeper than global threshold
-    if dp(pk) < -ghostThr
-        ghostFlags(i) = true;
+    % outlier flag if inverted trough deeper than global threshold
+    if dp(pk) < -outlierThr
+        outlierFlags(i) = true;
     end
 
     % valley-based boundary carve around pk

@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="2.089in" height="2.3in" viewBox="0 0 208.9 230">
+  <defs>
+    <style>
+      .title { font: 700 11px Arial, Helvetica, sans-serif; fill: #111111; }
+      .header { font: 700 9.5px Arial, Helvetica, sans-serif; fill: #111111; }
+      .body { font: 8.2px Arial, Helvetica, sans-serif; fill: #222222; }
+      .small { font: 7.5px Arial, Helvetica, sans-serif; fill: #444444; }
+      .panel { fill: #ffffff; stroke: #111111; stroke-width: 1.1; }
+      .analysis { fill: #eef6ee; stroke: #7aa67a; stroke-width: 0.9; }
+      .export { fill: #f7f2e9; stroke: #c59b55; stroke-width: 0.9; }
+      .line { stroke: #d0d0d0; stroke-width: 0.7; }
+      .accentA { fill: #2f7d32; }
+      .accentB { fill: #b7791f; }
+    </style>
+  </defs>
+
+  <rect x="4" y="4" width="200.9" height="222" rx="2" class="panel"/>
+  <text x="12" y="21" class="title">D. Configurable settings</text>
+
+  <rect x="12" y="33" width="184.9" height="86" rx="4" class="analysis"/>
+  <circle cx="25" cy="48" r="5" class="accentA"/>
+  <text x="36" y="51.5" class="header">Analysis</text>
+  <line x1="22" y1="60" x2="186" y2="60" class="line"/>
+
+  <text x="22" y="74" class="body">Error probabilities</text>
+  <text x="115" y="74" class="small">alpha and beta</text>
+
+  <text x="22" y="91" class="body">QDR criterion</text>
+  <text x="115" y="91" class="small">maximum CV</text>
+
+  <text x="22" y="108" class="body">Units and overlay</text>
+  <text x="115" y="108" class="small">conc. unit, QDR on/off</text>
+
+  <rect x="12" y="130" width="184.9" height="86" rx="4" class="export"/>
+  <circle cx="25" cy="145" r="5" class="accentB"/>
+  <text x="36" y="148.5" class="header">Export</text>
+  <line x1="22" y1="157" x2="186" y2="157" class="line"/>
+
+  <text x="22" y="171" class="body">Figure output</text>
+  <text x="115" y="171" class="small">name, size, format, DPI</text>
+
+  <text x="22" y="188" class="body">CSV tables</text>
+  <text x="115" y="188" class="small">data and model grid</text>
+
+  <text x="22" y="205" class="body">Metadata</text>
+  <text x="115" y="205" class="small">settings and hyperparams</text>
+</svg>

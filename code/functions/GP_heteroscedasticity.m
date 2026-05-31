@@ -36,6 +36,8 @@ function [y_hat, CI, theta_main, theta_aux, var_total, diagnostics] = ...
 %   theta_aux   : [l_g; sf_g]   optimised variance-GP hyperparameters
 %   var_total   : m-by-1  total predictive variance (epistemic + aleatoric)
 %   diagnostics : struct with diagnostic information
+%
+% Carl Emil Eskildsen, Imperial College London/University of Oxford
 
     if nargin < 5 || isempty(alpha_error), alpha_error = 0.05; end
 
@@ -140,8 +142,17 @@ function [y_hat, CI, theta_main, theta_aux, var_total, diagnostics] = ...
     lap.gMin    = log(1e-12);
     lap.gMax    = log(1e+6);
 
-    % Bounds for [l_g; sf_g]
-    lb_v = [0.05; 1e-3];
+    % Bounds for [l_g; sf_g]. Keep the variance GP from varying at scales
+    % finer than the experimental spacing of unique x levels.
+    ux_s = unique(x_s);
+    dx_s = diff(sort(ux_s));
+    dx_s = dx_s(dx_s > 1e-12);
+    if isempty(dx_s)
+        ell_floor_v = 0.05;
+    else
+        ell_floor_v = max(0.05, median(dx_s));
+    end
+    lb_v = [ell_floor_v; 1e-3];
     ub_v = [50;   1e+3];
 
     theta0_v = [1.0; 1.0];               % sensible for standardised x

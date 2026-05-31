@@ -1,10 +1,10 @@
 function [stdTestlineMasks, windowScoresList, bestCols] = standardizeTestlineMask( ...
-    testlineMasks, scoreMaps, ghostFlags, x)
+    testlineMasks, scoreMaps, outlierFlags, x)
 % STANDARDIZETESTLINEMASK — fixed width, detector-anchored, area-max placement
 % Inputs:
 %   testlineMasks  Nx1 cell logical  (detector masks; define the span)
 %   scoreMaps      Nx1 cell double   (smoothed score maps)
-%   ghostFlags     Nx1 logical       (true => trough; maximize negative profile)
+%   outlierFlags     Nx1 logical       (true => trough; maximize negative profile)
 %   x              Nx1 double        (used only to pool Wstd/Hstd from top 30%)
 %
 % Outputs:
@@ -16,7 +16,7 @@ function [stdTestlineMasks, windowScoresList, bestCols] = standardizeTestlineMas
 
     % ---- Input length checks (prevents silent misalignment) ----
     assert(numel(scoreMaps)  == N, 'standardizeTestlineMask: scoreMaps must have N cells.');
-    assert(numel(ghostFlags) == N, 'standardizeTestlineMask: ghostFlags must have length N.');
+    assert(numel(outlierFlags) == N, 'standardizeTestlineMask: outlierFlags must have length N.');
     assert(numel(x)          == N, 'standardizeTestlineMask: x must have length N.');
 
     %% ----- Pool Wstd and Hstd from top 30% by x -----
@@ -78,7 +78,7 @@ function [stdTestlineMasks, windowScoresList, bestCols] = standardizeTestlineMas
         end
 
         [Hi, Wi] = size(S);
-        isGhost  = logical(ghostFlags(i));
+        isOutlier  = logical(outlierFlags(i));
 
         % ---- Detector span (columns) ----
         detCols = find(any(Mdet,1));
@@ -106,9 +106,9 @@ function [stdTestlineMasks, windowScoresList, bestCols] = standardizeTestlineMas
             colProf = smoothdata(colProf, 'movmean', sw);
         end
 
-        % Objective profile (flip for ghosts to seek troughs)
+        % Objective profile (flip for outliers to seek troughs)
         objProf = colProf;
-        if isGhost
+        if isOutlier
             objProf = -objProf;
         end
 

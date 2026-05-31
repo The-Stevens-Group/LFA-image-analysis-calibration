@@ -1,0 +1,26 @@
+﻿Table S1. Default parameter values used for automated image analysis.
+
+Parameter	Value	Used in
+Greyscale threshold (foreground / masks)	30	Strip detection, deskew masks, mask refinement
+Remove small components (mask cleanup)	1000 pixels	Full-image cleanup and strip-mask refinement
+Minimum strip candidate area	500 pixels	Strip detection filtering
+Maximum strip candidate area	0.30 × image area	Strip detection filtering
+Minimum eccentricity	0.90	Strip detection filtering
+Minimum solidity	0.70	Strip detection filtering
+Aspect ratio range	5–15	Strip detection filtering
+Erosion structuring element	disk, radius 10 px	Full-image cleanup and strip masks
+Pre-smoothing (mask refinement for latent pooling)	Gaussian σ = 2 px	Blank/test-line latent estimation
+Score-map smoothing	Gaussian σ = 2 px	Score-map smoothing prior to profiling
+High-concentration subset	top 30%	Test-line latent, prior construction, baseline variability
+Baseline window length	0.20 × strip width (odd)	Moving-median baseline for profiles
+Prior bins over [0,1]	100	Relative-position prior
+Prior smoothing kernel length	5	Relative-position prior smoothing
+Peak search region	5–95% of strip width	Prior-based peak selection
+Magnitude-profile smoothing	0.01 × strip width (odd; min 3)	Peak scoring (prior-weighted localisation)
+Outlier threshold multiplier, m	3	Outlier flagging
+Valley fraction for band bounds	0.80	Initial mask bounds around peak
+Standardised window smoothing fraction	0.01 × strip width (odd; min 3)	Window objective profile smoothing
+Overlap fallback, α	0.60	Window placement fallback
+Height pooling central band	10–90% of strip height	Standardised window height estimation
+
+Abbreviations: pixels (px); Gaussian standard deviation (sigma); bounding-box width (w) and height (h); standardised window width (Wstd) and standardised window height (Hstd); outlier-threshold multiplier (m); overlap fallback fraction (alpha).

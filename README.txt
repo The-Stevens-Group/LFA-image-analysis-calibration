@@ -1,80 +1,62 @@
-README - Project Repository
+README - LFA Image Analysis and Calibration Repository
 
-This repository contains data, MATLAB code, figures, supplementary design files, and manuscript files for the manuscript:
+This repository contains MATLAB code, raw/example data, figure-generation scripts, tables, and exported example outputs associated with the manuscript:
 "Data Analytical Tools for Robust Lateral Flow Assay Development: Automated Image Analysis and Uncertainty-Aware Calibration"
+
+The repository serves two purposes:
+1. To provide the LFApp graphical user interface for automated LFA image analysis and uncertainty-aware calibration.
+2. To provide the code and file structure needed to reproduce the analyses and figures reported in the manuscript.
 
 Contents:
 ---------
 
-data/
-  |--- raw_data/
-  |      - Original image data and associated concentration metadata.
-  |      - Includes scanner-acquired multi-strip LFA images, single-strip LFA images, and imported concentration-response table input.
-  |
-  |--- processed_data/
-         - Processed image-analysis outputs and calibration-ready data.
-         - Includes extracted test-line responses, processed datasets, fitted model inputs/outputs, and values used for figure generation.
-
 code/
-  |--- functions/
-  |      - Custom MATLAB functions used by the image-analysis, calibration, QDR/LoD, bootstrap, and export workflows.
-  |
-  |--- LFApp.m
-  |      - Graphical user interface for image analysis, calibration, settings, bootstrap LoD uncertainty, and result export.
-  |
-  |--- run_LFApp.m
-  |      - Launcher script for opening LFApp and adding the required code folders to the MATLAB path.
-  |
-  |--- process_data_40nm_AuNP.m
-  |      - Processes the 40 nm AuNP lateral flow assay dataset (scanner, multiple strips per image).
-  |
-  |--- process_data_80nm_AuNP.m
-  |      - Processes the 80 nm AuNP lateral flow assay dataset (scanner, multiple strips per image).
-  |
-  |--- process_data_80nm_10_AuNP_conc_int_table.m
-  |      - Processes the 80 nm AuNP concentration-response dataset from an imported concentration/intensity table.
-  |
-  |--- process_data_single_LFA_images.m
-         - Processes single-strip lateral flow assay images (phone, one strip per image).
+  MATLAB source code, LFApp GUI, processing scripts, and helper functions.
+
+data/
+  Raw input data and metadata required by the processing scripts.
+  Processed .mat files are not tracked on GitHub and are generated locally.
 
 figures/
-  - Contains folders for main-text figures and supplementary figures.
-  - Figure folders contain figure-specific code, raw exported figure files, and/or final assembled figure files where applicable.
+  Figure-specific MATLAB scripts and assembled figure files.
 
 tables/
-  - Contains one subfolder per table.
+  Supplementary table files.
 
 export/
-  - Contains example outputs exported by the software, including calibration plots, calibration_data.csv, model_estimates.csv, and model_metadata.csv.
-  - Export metadata include settings, LoD, bootstrap LoD confidence intervals when enabled, QDR limits, and fitted GP hyperparameters.
-
-supplementary_holder_design_files/
-  - Contains CAD and laser-cutting files for the batch strip holder.
-
-lab_notebook/
-  - Contains lab notebooks for experiments presented in the paper.
-
-coauthor_approvals/
-  - Contains emails from all co-authors approving manuscript submission.
-
-Manuscript files:
------------------
-- Main manuscript document:
-      2026-EskildsenSadler-AnalyticalChemistry-manuscript.docx
-
-- Supporting Information document:
-      2026-EskildsenSadler-AnalyticalChemistry-SupportingInformation.docx
+  Example outputs exported by LFApp.
 
 Usage:
 ------
 
-- To reproduce the image analysis and calibration workflow, run the relevant MATLAB processing script from code/.
-- To launch the graphical user interface, run the launcher script from code/:
-      run_LFApp.m
+To launch LFApp, open MATLAB in the code/ folder and run:
 
-- To reproduce a specific figure, run the MATLAB script located in the code/ subfolder of the corresponding figure folder.
-- Processed outputs and exported calibration results are saved to the relevant data/, figures/, or export/ folders.
-- See README.txt files inside individual subfolders for details on folder-specific contents.
+      run_LFApp
+
+To reproduce manuscript figures from the GitHub repository:
+
+1. Run the relevant processing scripts in code/ to generate processed .mat files.
+2. The processing scripts create the required data/processed_data/ subfolders automatically.
+3. Run the figure-specific scripts located in the corresponding figures/ subfolders.
+
+Processed data:
+---------------
+
+The data/processed_data/ folder is generated output and is not tracked on GitHub because processed .mat files can be large. To regenerate these files, run the relevant processing scripts in code/.
+
+Software and data availability:
+-------------------------------
+
+The LFApp software can be used directly from this repository. A software-only archive of LFApp is provided separately on Zenodo. Large generated data files and full reproducibility data may be archived separately on Zenodo.
+
+System Requirements:
+--------------------
+
+The code was developed and tested in MATLAB R2022a. Required MATLAB toolboxes:
+
+- Image Processing Toolbox
+- Statistics and Machine Learning Toolbox
+- Optimization Toolbox
 
 Contact:
 --------

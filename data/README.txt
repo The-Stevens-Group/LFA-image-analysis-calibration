@@ -1,72 +1,55 @@
 README - Data Folder
 
-This folder contains raw and processed datasets used for lateral flow assay image analysis, test-line quantification, and calibration modeling.
+This folder contains raw input data and metadata used for lateral flow assay image analysis, test-line quantification, and calibration modelling.
 
 Contents:
 ---------
 
-data/
-  |--- raw_data/
-  |      |--- 40nm_AuNP/
-  |      |      - Raw scanner-acquired images for the 40 nm AuNP lateral flow assay dataset (scanner, multiple strips per image).
-  |      |      - Each .tif image has an associated .xlsx concentration-layout file.
-  |      |
-  |      |--- 80nm_10_AuNP/
-  |      |      - Raw scanner-acquired image for the 80 nm AuNP lateral flow assay dataset (scanner, multiple strips per image).
-  |      |      - The .tif image has an associated .xlsx concentration-layout file.
-  |      |
-  |      |--- 80nm_10_AuNP_conc_int_table/
-  |      |      - Imported concentration-response data for the 80 nm AuNP assay.
-  |      |      - Contains calibration_input.csv for direct calibration without image analysis.
-  |      |      - The ImageJ results folder contains externally extracted intensity values.
-  |      |
-  |      |--- Single LFA Images/
-  |      |      - Raw single-strip lateral flow assay images (phone image acquisition, one strip per image).
-  |      |      - Concentration metadata are stored in LFA Concentrations.xlsx.
-  |      |
-  |      |--- do not include/
-  |             - Internal material that is not part of the reproducibility dataset.
-  |
-  |--- processed_data/
-         |--- 40nm_AuNP/
-         |      - Processed output for the 40 nm AuNP scanner-acquired dataset.
-         |      - Main file: processed_40nm_AuNP.mat
-         |
-         |--- 80nm_AuNP/
-         |      - Processed output for the 80 nm AuNP scanner-acquired dataset.
-         |      - Main file: processed_80nm_AuNP.mat
-         |
-         |--- 80nm_10_AuNP_conc_int_table/
-         |      - Processed output for the 80 nm AuNP pre-extracted concentration-response table dataset.
-         |      - Main file: processed_80nm_10_AuNP_conc_int_table.mat
-         |
-         |--- Single LFA Images/
-                - Processed output for the single-strip phone-image dataset.
-                - Main file: processed_single_LFA_images.mat
+raw_data/
+  Raw images, concentration-layout files, concentration-response tables, and metadata required by the processing scripts.
 
-Usage:
-------
+processed_data/
+  Generated processed .mat files. This folder is created locally by the processing scripts and is not tracked on GitHub.
 
-- Raw scanner-acquired datasets with multiple strips per image are processed using:
-      ../code/process_data_40nm_AuNP.m
-      ../code/process_data_80nm_AuNP.m
+Raw-data structure:
+-------------------
 
-- Imported concentration-response table data are processed using:
-      ../code/process_data_80nm_10_AuNP_conc_int_table.m
+40nm_AuNP/
+  Raw scanner-acquired images for the 40 nm AuNP lateral flow assay dataset.
+  Each image has an associated concentration-layout file.
 
-- Single-strip phone-image data are processed using:
-      ../code/process_data_single_LFA_images.m
+80nm_AuNP/
+  Raw scanner-acquired images for the 80 nm AuNP lateral flow assay dataset.
+  Each image has an associated concentration-layout file.
+
+80nm_10_AuNP/
+  Raw scanner-acquired images for the 80 nm AuNP concentration-response dataset.
+  Each image has an associated concentration-layout file.
+
+80nm_10_AuNP_conc_int_table/
+  Imported concentration-response data for the 80 nm AuNP assay.
+  Contains calibration_input.csv for direct calibration without image analysis.
+
+Single LFA Images/
+  Raw single-strip lateral flow assay images with one strip per image.
+  Concentration metadata are stored in LFA Concentrations.xlsx.
+
+Generating processed data:
+--------------------------
+
+Processed .mat files are not tracked on GitHub because they are generated outputs and may be large. To generate them locally, run the relevant scripts in ../code/:
+
+      process_data_40nm_AuNP
+      process_data_80nm_AuNP
+      process_data_80nm_10_AuNP_conc_int_table
+      process_data_single_LFA_images
+
+The scripts create the required processed_data/ subfolders automatically if they do not already exist.
 
 Notes:
 ------
 
-- The folder structure should be preserved for the processing scripts to run without modification.
+- The repository folder structure should be preserved for the processing scripts to run without modification.
 - Concentration-layout files are required for assigning concentrations to strips in scanner-acquired images.
-- Processed .mat files are used for figure generation, calibration modeling, and software demonstration.
-- The processed data include model outputs used to estimate LoD, QDR, and figure-ready regression results.
-
-Contact:
---------
-
-For questions or reproducibility inquiries, contact:
-Carl Emil Aae Eskildsen
+- Processed .mat files are used by several figure-generation scripts.
+- Large processed outputs should be regenerated locally or obtained from the associated data archive, if provided.

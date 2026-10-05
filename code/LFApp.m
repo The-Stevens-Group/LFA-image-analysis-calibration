@@ -536,8 +536,12 @@ classdef LFApp < handle
 
                 xx = linspace(log10(0+1), max(log10(self.x(usedMask)+1)),1000)';
                 rng(lod_boot_seed, 'twister');
-                [y_hat, CI, theta_main_hat, theta_aux_hat, var_total,~] = GP_heteroscedasticity( ...
-                    x_used, y_used, kernel, xx, alpha_error);
+                gpModel = GP_heteroscedasticity_fit(x_used, y_used, [], ...
+                    struct('seed', 104729), struct('seed', 130363));
+                [y_hat, CI, ~, ~, var_total] = ...
+                    GP_heteroscedasticity_predict(gpModel, xx, alpha_error);
+                theta_main_hat = gpModel.meanGP.theta_hat;
+                theta_aux_hat = gpModel.varianceGP.theta_hat;
 
                 lower_bound = y_hat-CI;
                 upper_bound = y_hat+CI;
@@ -2066,7 +2070,10 @@ classdef LFApp < handle
                 yb = y_used(idx);
 
                 try
-                    [yb_hat, ~, ~, ~, vb_total, ~] = GP_heteroscedasticity(xb, yb, kernel, xx, alpha_error);
+                    model_b = GP_heteroscedasticity_fit(xb, yb, [], ...
+                        struct('seed', 104729), struct('seed', 130363));
+                    [yb_hat, ~, ~, ~, vb_total] = ...
+                        GP_heteroscedasticity_predict(model_b, xx, alpha_error);
                     [lod_b, ~] = self.estimateLoDFromFit_(xx, yb_hat, vb_total, alpha_error, beta_error);
                     if isfinite(lod_b)
                         nDone = nDone + 1;

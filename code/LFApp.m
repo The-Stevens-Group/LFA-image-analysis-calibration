@@ -20,6 +20,12 @@ classdef LFApp < handle
         SettingsButton matlab.ui.control.Button
         ExportButton matlab.ui.control.Button
 
+        % Test-data UI components
+        TestDataLabel matlab.ui.control.Label
+        TestDataField matlab.ui.control.EditField
+        TestBrowseButton matlab.ui.control.Button
+        OverlayTestButton matlab.ui.control.Button
+
         WindowParams struct = struct( ...
             'windows_bar_ofst', 100, ...
             'height_ofst', 150, ...
@@ -55,7 +61,9 @@ classdef LFApp < handle
         CurrentBB0 double = []     % mapped bboxes for the currently previewed file
         CurrentIdxs double = []    % global indices for those boxes (into RawStrips/BBoxes)
 
+
         TestInt double = []  
+
         HasExtractedIntensities logical = false
 
         % Interactivity helpers for strip clicking
@@ -129,6 +137,71 @@ classdef LFApp < handle
         Export_qdr_x double = []
         Export_qdr_conc double = -Inf
 
+        
+        % ---------- Test / inference data ----------
+        % Original test image files
+        TestImageFiles string = strings(0,1)
+        TestImageDir string = ""
+
+        % Cropped test strips
+        TestRawStrips = {}
+        TestBBoxes double = []
+        TestFileIDs cell = {}
+
+        % Image-processing results for test strips
+        TestRotatedStrips = {}
+        TestStripMasks = {}
+        TestStdTestlineMasks cell = {}
+        TestScoreMaps cell = {}
+
+        TestSampleInt double = []
+        
+        % Actual concentrations, if supplied with the test data.
+        % NaN means the concentration is unknown.
+        TestActualConc double = []
+
+        % Predicted concentrations for unknown samples
+        TestPredictedConc double = []
+
+        % True if usable test data have been loaded/processed
+        HasTestData logical = false
+
+        % True if at least some test samples have supplied concentrations
+        TestHasKnownConcentrations logical = false
+
+        % Bounding-box cache for the currently displayed test image
+        TestCurrentBB0 double = []
+        TestCurrentIdxs double = []
+
+        % Dataset currently displayed in ImageAxes: "fit" or "test"
+        CurrentPreviewDataset string = "fit"
+
+        % Plot handle for overlaid test points
+        TestPlotHandle matlab.graphics.chart.primitive.Line = ...
+            matlab.graphics.chart.primitive.Line.empty
+
+        % ---------- Cached calibration image model ----------
+        CalBlankLatent double = []
+        CalBlankMean double = []
+        CalTestlineLatent double = []
+        CalBrightMeanDefl double = []
+
+        CalPriorBins double = []
+        CalPriorRel double = []
+
+        % Calibration-derived standardized test-line dimensions
+        CalTestlineWidth double = NaN
+        CalTestlineHeight double = NaN
+
+        % Indicates that the calibration pipeline completed successfully
+        HasCalibrationModel logical = false
+
+        % ---------- Combined FIT / TEST navigator ----------
+        FileListDatasetType string = strings(0,1)
+        FileListDatasetIndex double = []
+
+        
+
         % Paths (initialized later)
         projectRoot string
         codePath string
@@ -175,7 +248,8 @@ classdef LFApp < handle
             % 3 rows: controls (fixed) + headers (fixed) + content (flex)
             % 3 columns: navigator (fixed 260 px), image (7x), plot (5x)
             self.Grid = uigridlayout(self.UIFigure,[3 3]);
-            self.Grid.RowHeight = {80, 28, '1x'};
+            %self.Grid.RowHeight = {80, 28, '1x'};
+            self.Grid.RowHeight = {120, 28, '1x'};
             self.Grid.ColumnWidth = {260, '7x', '5x'};
             self.Grid.Padding = [10 10 10 10];
             self.Grid.RowSpacing = 8; self.Grid.ColumnSpacing = 10;
@@ -186,10 +260,19 @@ classdef LFApp < handle
             self.ControlPanel.FontWeight = 'bold';
             self.ControlPanel.BackgroundColor = [1 1 1];
 
-            g = uigridlayout(self.ControlPanel,[1 6]);
-            g.RowHeight = {30};
+            % g = uigridlayout(self.ControlPanel,[1 6]);
+            % g.RowHeight = {30};
+            % g.ColumnWidth = {90, '1x', 120, 140, 140, 140};
+            % g.Padding = [10 10 10 10]; g.RowSpacing = 8; g.ColumnSpacing = 8;
+
+            g = uigridlayout(self.ControlPanel,[2 6]);
+
+            g.RowHeight = {30, 30};
             g.ColumnWidth = {90, '1x', 120, 140, 140, 140};
-            g.Padding = [10 10 10 10]; g.RowSpacing = 8; g.ColumnSpacing = 8;
+
+            g.Padding = [10 10 10 10];
+            g.RowSpacing = 8;
+            g.ColumnSpacing = 8;
 
 
             self.DataLabel = uilabel(g,'Text','Data folder:');
@@ -199,6 +282,7 @@ classdef LFApp < handle
             self.DataField = uieditfield(g,'text');
             self.DataField.Placeholder = 'e.g. C:/.../data/raw_data/120nm_10_PtNC';
             self.DataField.Layout.Row = 1; self.DataField.Layout.Column = 2;
+            self.DataField.Editable = 'off';
 
 
             self.BrowseButton = uibutton(g,'Text','Browse...','ButtonPushedFcn',@(s,e) self.onBrowse_());
@@ -219,6 +303,42 @@ classdef LFApp < handle
             
             self.ExportButton.Enable = 'off';
 
+            % ---------- Test data controls ----------
+
+            self.TestDataLabel = uilabel(g, 'Text', 'Test data folder:');
+            self.TestDataLabel.Layout.Row = 2;
+            self.TestDataLabel.Layout.Column = 1;
+
+
+            self.TestDataField = uieditfield(g, 'text');
+            self.TestDataField.Placeholder = ...
+                'e.g. C:/.../data/raw_data/Test Samples';
+            self.TestDataField.Layout.Row = 2;
+            self.TestDataField.Layout.Column = 2;
+            self.TestDataField.Editable = 'off';
+
+
+            self.TestBrowseButton = uibutton(g, ...
+                'Text', 'Browse...', ...
+                'ButtonPushedFcn', @(s,e) self.onBrowseTest_());
+
+            self.TestBrowseButton.Layout.Row = 2;
+            self.TestBrowseButton.Layout.Column = 3;
+
+            % Test loading is unavailable until calibration has been run
+            self.TestBrowseButton.Enable = 'off';
+
+
+            self.OverlayTestButton = uibutton(g, ...
+                'Text', 'Overlay Test Points', ...
+                'ButtonPushedFcn', @(s,e) self.onOverlayTest_());
+
+            self.OverlayTestButton.Layout.Row = 2;
+            self.OverlayTestButton.Layout.Column = 4;
+
+            % No test results exist initially
+            self.OverlayTestButton.Enable = 'off';
+
 
             % --- Header row (row 2) ---
             % Left header: hint above navigator
@@ -228,7 +348,7 @@ classdef LFApp < handle
             self.NavHintLabel.HorizontalAlignment = 'left';
 
 
-            % Right header: status above image/plot spanning columns 2-3
+            % Right header: status above image/plot spaGive nning columns 2-3
             self.StatusLabel = uilabel(self.Grid,'Text','Status: Ready.');
             self.StatusLabel.Layout.Row = 2; self.StatusLabel.Layout.Column = 2;
             self.StatusLabel.FontWeight = 'bold';
@@ -302,6 +422,386 @@ classdef LFApp < handle
             self.NeedsReloadProcessLFA = true;
         end
 
+        function onBrowseTest_(self)
+
+            % Test data can only be loaded after a valid calibration run
+            if ~self.HasCalibrationModel
+                uialert(self.UIFigure, ...
+                    'Please run the calibration pipeline before loading test data.', ...
+                    'Calibration required');
+                return;
+            end
+
+            % Temporarily allow the folder-selection dialog to appear normally
+            oldWS = self.UIFigure.WindowStyle;
+
+            try
+                self.UIFigure.WindowStyle = 'normal';
+                drawnow;
+            catch
+            end
+
+            testDir = uigetdir(pwd, 'Select test data folder');
+
+            try
+                self.UIFigure.WindowStyle = oldWS;
+                drawnow;
+            catch
+            end
+
+            self.bringToFront_();
+
+            % User cancelled
+            if isnumeric(testDir) && testDir == 0
+                return;
+            end
+
+            % -------------------------------------------------------------
+            % Clear PREVIOUS TEST DATA only.
+            %
+            % Do NOT call clearAllState_() here because that would also
+            % destroy the calibration/training model.
+            % -------------------------------------------------------------
+            self.resetTestState_();
+            
+            self.updateCombinedFileList_();
+            self.onSelectFile_();
+
+            % resetTestState_ disables the test browse button,
+            % but the calibration model is still valid.
+            self.TestBrowseButton.Enable = 'on';
+
+
+            % Store selected folder
+            self.TestImageDir = string(testDir);
+            self.TestDataField.Value = char(self.TestImageDir);
+
+            self.setBusy_('Loading test data...');
+            disp("Loading test data...");
+
+            try
+
+                % true = missing concentrations are allowed
+                [testRawStrips, testX, testBBoxes, testFileIDs] = ...
+                    processLFA(testDir, true);
+
+            catch ME
+
+                self.setReady_();
+
+                uialert(self.UIFigure, ...
+                    sprintf('Error loading test data:\n%s', ME.message), ...
+                    'Test data error');
+
+                % Keep test functionality available because calibration
+                % itself is still valid.
+                self.TestBrowseButton.Enable = 'on';
+
+                return;
+            end
+
+
+            % Make sure something was actually detected
+            if isempty(testRawStrips)
+
+                self.setReady_();
+
+                uialert(self.UIFigure, ...
+                    'No valid LFA strips were detected in the selected test folder.', ...
+                    'No test strips');
+
+                self.TestBrowseButton.Enable = 'on';
+
+                return;
+            end
+
+
+            % -------------------------------------------------------------
+            % Store test dataset separately from calibration data
+            % -------------------------------------------------------------
+            self.TestRawStrips = testRawStrips;
+            self.TestActualConc = testX(:);
+            self.TestBBoxes = testBBoxes;
+            self.TestFileIDs = testFileIDs;
+
+            % -------------------------------------------------------------
+            % Process the loaded test strips using the calibration image model
+            % -------------------------------------------------------------
+            try
+                self.processTestImages_();
+
+            catch ME
+
+                self.setReady_();
+
+                uialert(self.UIFigure, ...
+                    sprintf('Error processing test images:\n%s', ME.message), ...
+                    'Test processing error');
+
+                self.TestBrowseButton.Enable = 'on';
+
+                return;
+
+            end
+
+            % -------------------------------------------------------------
+            % Extract test-line intensities
+            % -------------------------------------------------------------
+            try
+
+                self.setBusy_('Extracting test-line intensities...');
+                disp("Extracting test-line intensities...");
+
+                self.computeTestIntensities_();
+
+                % ---------------------------------------------------------
+                % Predict concentration ONLY for samples whose actual
+                % concentration was not supplied.
+                % ---------------------------------------------------------
+                self.setBusy_('Evaluating test samples...');
+                disp("Evaluating test samples...");
+
+                self.predictTestConcentrations_();
+
+            catch ME
+
+                self.setReady_();
+
+                uialert(self.UIFigure, ...
+                    sprintf('Error evaluating test samples:\n%s', ME.message), ...
+                    'Test inference error');
+
+                self.TestBrowseButton.Enable = 'on';
+
+                return;
+
+            end
+
+
+            % -------------------------------------------------------------
+            % Build list of ORIGINAL image files in the test directory.
+            %
+            % This is separate from TestFileIDs:
+            %   TestImageFiles = one entry per source image
+            %   TestFileIDs    = one entry per detected strip
+            % -------------------------------------------------------------
+            exts = ["*.png", "*.jpg", "*.jpeg", "*.tif", "*.tiff", "*.bmp"];
+
+            S = [];
+
+            for k = 1:numel(exts)
+                S = [S; dir(fullfile(self.TestImageDir, exts(k)))]; %#ok<AGROW>
+            end
+
+            if ~isempty(S)
+
+                [~, order] = sort(lower({S.name}));
+                S = S(order);
+
+                self.TestImageFiles = strings(numel(S), 1);
+
+                for k = 1:numel(S)
+                    self.TestImageFiles(k) = ...
+                        string(fullfile(S(k).folder, S(k).name));
+                end
+
+            else
+
+                self.TestImageFiles = strings(0,1);
+
+            end
+
+
+            % -------------------------------------------------------------
+            % Determine whether actual test concentrations were supplied
+            % -------------------------------------------------------------
+            self.TestHasKnownConcentrations = ...
+                any(isfinite(self.TestActualConc));
+
+
+            % Test images are loaded
+            self.HasTestData = true;
+
+            % The overlay must stay disabled until processing is complete
+            self.OverlayTestButton.Enable = 'on';
+            self.TestBrowseButton.Enable = 'on';
+
+            % We will rebuild the combined FIT/TEST FileList below
+            self.updateCombinedFileList_();
+
+
+            nTotal = numel(self.TestSampleInt);
+
+            knownMask = isfinite(self.TestActualConc);
+
+            predMask = ...
+                ~knownMask & ...
+                isfinite(self.TestPredictedConc);
+
+            failedMask = ...
+                ~knownMask & ...
+                ~isfinite(self.TestPredictedConc);
+
+            nKnown  = sum(knownMask);
+            nPred   = sum(predMask);
+            nFailed = sum(failedMask);
+
+            if nFailed == 0
+
+                self.setReady_(sprintf( ...
+                    ['Test processing complete: %d strip(s), ', ...
+                    '%d known concentration(s), %d predicted.'], ...
+                    nTotal, nKnown, nPred));
+
+            else
+
+                self.setReady_(sprintf( ...
+                    ['Test processing complete: %d strip(s), ', ...
+                    '%d known, %d predicted, %d outside inference range.'], ...
+                    nTotal, nKnown, nPred, nFailed));
+
+            end
+
+        end
+
+        function updateCombinedFileList_(self)
+
+            % -------------------------------------------------------------
+            % Get fitting/training filenames
+            % -------------------------------------------------------------
+            fitNames = strings(numel(self.ImageFiles), 1);
+
+            for k = 1:numel(self.ImageFiles)
+                [~, name, ext] = fileparts(self.ImageFiles(k));
+                fitNames(k) = string(name) + string(ext);
+            end
+
+            % -------------------------------------------------------------
+            % BEFORE test data are loaded:
+            % preserve original navigator appearance.
+            %
+            % Do NOT display [FIT].
+            % -------------------------------------------------------------
+            if isempty(self.TestImageFiles)
+
+                self.FileList.Items = cellstr(fitNames);
+
+                self.FileListDatasetType = ...
+                    repmat("fit", numel(fitNames), 1);
+
+                self.FileListDatasetIndex = ...
+                    (1:numel(fitNames)).';
+
+                if ~isempty(fitNames)
+                    self.FileList.Value = char(fitNames(1));
+                end
+
+                return;
+            end
+
+
+            % -------------------------------------------------------------
+            % AFTER test data have been loaded:
+            %
+            % FIT files always on TOP
+            % TEST files always on BOTTOM
+            % -------------------------------------------------------------
+
+            testNames = strings(numel(self.TestImageFiles), 1);
+
+            for k = 1:numel(self.TestImageFiles)
+                [~, name, ext] = fileparts(self.TestImageFiles(k));
+                testNames(k) = string(name) + string(ext);
+            end
+
+
+            fitDisplay  = "[FIT] "  + fitNames;
+            testDisplay = "[TEST] " + testNames;
+
+            displayItems = [
+                fitDisplay
+                testDisplay
+            ];
+
+
+            self.FileList.Items = cellstr(displayItems);
+
+
+            % Dataset type for every displayed navigator item
+            self.FileListDatasetType = [
+                repmat("fit",  numel(fitNames), 1)
+                repmat("test", numel(testNames), 1)
+            ];
+
+
+            % Dataset-local source-image index
+            self.FileListDatasetIndex = [
+                (1:numel(fitNames)).'
+                (1:numel(testNames)).'
+            ];
+
+
+            % Default selection remains the first fitting image
+            if ~isempty(displayItems)
+                self.FileList.Value = char(displayItems(1));
+            end
+
+        end
+
+        function invalidateTestPredictions_(self)
+
+            % -------------------------------------------------------------
+            % Remove plotted test markers
+            % -------------------------------------------------------------
+            if ~isempty(self.TestPlotHandle)
+
+                validHandles = self.TestPlotHandle( ...
+                    isvalid(self.TestPlotHandle));
+
+                if ~isempty(validHandles)
+                    delete(validHandles);
+                end
+
+            end
+
+            self.TestPlotHandle = ...
+                matlab.graphics.chart.primitive.Line.empty;
+
+
+            % -------------------------------------------------------------
+            % The measured TEST intensity remains valid.
+            %
+            % Only the inferred concentration depends on the GP fit.
+            % -------------------------------------------------------------
+            if isempty(self.TestActualConc)
+
+                self.TestPredictedConc = [];
+
+            else
+
+                self.TestPredictedConc = ...
+                    nan(size(self.TestActualConc));
+
+            end
+
+
+            % Test images/intensities are still cached, but the complete
+            % inference result is no longer valid until the GP is refitted.
+            self.HasTestData = false;
+
+
+            % -------------------------------------------------------------
+            % Disable test overlay until Run Pipeline is completed again
+            % -------------------------------------------------------------
+            if ~isempty(self.OverlayTestButton) && ...
+            isvalid(self.OverlayTestButton)
+
+                self.OverlayTestButton.Enable = 'off';
+
+            end
+
+        end
+
         function populateFileList_(self)
             if self.ImageDir == "" || ~isfolder(self.ImageDir)
                 self.FileList.Items = {};
@@ -332,9 +832,326 @@ classdef LFApp < handle
             for i = 1:numel(S)
                 self.ImageFiles(i) = string(fullfile(S(i).folder,S(i).name));
             end
-            self.FileList.Items = cellstr(string({S.name}));
-            self.FileList.Value = self.FileList.Items{1};
-            self.onSelectFile_();
+            % self.FileList.Items = cellstr(string({S.name}));
+            % self.FileList.Value = self.FileList.Items{1};
+            % self.onSelectFile_();
+
+            % Build navigator using the common helper.
+            % If no test data exist, filenames remain unprefixed.
+            self.updateCombinedFileList_();
+
+            if ~isempty(self.FileList.Items)
+                self.onSelectFile_();
+            end
+        end
+
+        function processTestImages_(self)
+
+            % -------------------------------------------------------------
+            % Check that calibration image representation exists
+            % -------------------------------------------------------------
+            if isempty(self.CalBlankLatent) || ...
+            isempty(self.CalBlankMean) || ...
+            isempty(self.CalTestlineLatent) || ...
+            isempty(self.CalBrightMeanDefl)
+
+                error(['Calibration image model is unavailable. ', ...
+                    'Run the calibration pipeline using image data first.']);
+            end
+
+
+            if isempty(self.CalPriorBins) || isempty(self.CalPriorRel)
+
+                error('Calibration test-line spatial prior is unavailable.');
+
+            end
+
+
+            if ~isfinite(self.CalTestlineWidth) || ...
+            ~isfinite(self.CalTestlineHeight)
+
+                error('Calibration test-line window geometry is unavailable.');
+
+            end
+
+
+            if isempty(self.TestRawStrips)
+
+                error('No test strips have been loaded.');
+
+            end
+
+
+            % -------------------------------------------------------------
+            % Same image-processing parameters used during calibration
+            % -------------------------------------------------------------
+            maskThreshold = 30;
+            minArea       = 1000;
+            erosionRadius = 10;
+            postBlurSigma = 2;
+
+
+            % -------------------------------------------------------------
+            % 1) Deskew test strips
+            % -------------------------------------------------------------
+            self.setBusy_('Deskewing test strips...');
+            disp("Deskewing test strips...");
+
+
+            [rotatedStrips, stripMasks] = ...
+                deskewStrips( ...
+                    self.TestRawStrips, ...
+                    maskThreshold, ...
+                    minArea, ...
+                    erosionRadius);
+
+
+            self.TestRotatedStrips = rotatedStrips;
+            self.TestStripMasks    = stripMasks;
+
+
+            % -------------------------------------------------------------
+            % 2) Generate score maps and detector masks using the
+            %    CALIBRATION representation
+            % -------------------------------------------------------------
+            self.setBusy_('Detecting test lines using calibration model...');
+            disp("Detecting test lines using calibration model...");
+
+
+            [scoreMaps, testlineMasks, ~, ~, ~, ~] = ...
+                detectTestlineMasksInference( ...
+                    rotatedStrips, ...
+                    stripMasks, ...
+                    self.CalBlankLatent, ...
+                    self.CalBlankMean, ...
+                    self.CalTestlineLatent, ...
+                    self.CalBrightMeanDefl, ...
+                    self.CalPriorBins, ...
+                    self.CalPriorRel, ...
+                    postBlurSigma, ...
+                    self.CalTestlineWidth);
+
+
+            self.TestScoreMaps = scoreMaps;
+
+
+            % -------------------------------------------------------------
+            % 3) Standardize test-line masks using CALIBRATION geometry
+            % -------------------------------------------------------------
+            self.setBusy_('Standardizing test-line masks...');
+            disp("Standardizing test-line masks...");
+
+
+            N = numel(testlineMasks);
+
+
+            % These are NOT calibration outlier flags.
+            %
+            % For test/inference samples we use the positive, signed
+            % calibration score direction.
+            testOutlierFlags = false(N,1);
+
+
+            % x is unused when fixed geometry is supplied, but it must
+            % still have the correct length for the function's input check.
+            dummyX = nan(N,1);
+
+
+            [stdTestlineMasks, ~, ~] = ...
+                standardizeTestlineMask( ...
+                    testlineMasks, ...
+                    scoreMaps, ...
+                    testOutlierFlags, ...
+                    dummyX, ...
+                    self.CalTestlineWidth, ...
+                    self.CalTestlineHeight);
+
+
+            self.TestStdTestlineMasks = stdTestlineMasks;
+
+        end
+
+        function computeTestIntensities_(self)
+
+            N = numel(self.TestStdTestlineMasks);
+
+            testInt = nan(N,1);
+
+            for i = 1:N
+
+                M = self.TestStdTestlineMasks{i};
+                S = self.TestScoreMaps{i};
+
+                if isempty(M) || isempty(S)
+                    continue;
+                end
+
+                if any(M(:))
+                    testInt(i) = mean(S(M));
+                end
+
+            end
+
+            self.TestSampleInt = testInt;
+
+        end
+
+        function predConc = inferConcentrationFromIntensity_(self, measuredIntensity)
+
+            predConc = NaN;
+
+            % Need a completed GP calibration
+            if isempty(self.Export_xx) || isempty(self.Export_y_hat)
+                return;
+            end
+
+            if ~isscalar(measuredIntensity) || ~isfinite(measuredIntensity)
+                return;
+            end
+
+
+            xGrid = self.Export_xx(:);
+            yGrid = self.Export_y_hat(:);
+
+
+            % -------------------------------------------------------------
+            % Prefer the QDR when one was successfully identified.
+            % qdr_x and xGrid are both in log10(concentration + 1) space.
+            % -------------------------------------------------------------
+            useMask = isfinite(xGrid) & isfinite(yGrid);
+
+            if numel(self.Export_qdr_x) == 2 && ...
+                    all(isfinite(self.Export_qdr_x))
+
+                qLow  = min(self.Export_qdr_x);
+                qHigh = max(self.Export_qdr_x);
+
+                qMask = ...
+                    xGrid >= qLow & ...
+                    xGrid <= qHigh & ...
+                    isfinite(yGrid);
+
+                if nnz(qMask) >= 2
+                    useMask = qMask;
+                end
+
+            else
+
+                % ---------------------------------------------------------
+                % No valid QDR:
+                % use only locally increasing parts of the fitted curve.
+                % ---------------------------------------------------------
+                dy = gradient(yGrid, xGrid);
+
+                monoMask = ...
+                    isfinite(xGrid) & ...
+                    isfinite(yGrid) & ...
+                    dy > 0;
+
+                if nnz(monoMask) >= 2
+                    useMask = monoMask;
+                end
+
+            end
+
+
+            xUse = xGrid(useMask);
+            yUse = yGrid(useMask);
+
+
+            if numel(xUse) < 2
+                return;
+            end
+
+
+            % Sort by concentration first
+            [xUse, order] = sort(xUse);
+            yUse = yUse(order);
+
+
+            % -------------------------------------------------------------
+            % Inversion requires intensity -> concentration.
+            %
+            % Ensure y is monotonically ordered and remove duplicate
+            % intensity values before using interp1.
+            % -------------------------------------------------------------
+            [yUse, orderY] = sort(yUse);
+            xUse = xUse(orderY);
+
+            [yUnique, ia] = unique(yUse, 'stable');
+            xUnique = xUse(ia);
+
+
+            if numel(yUnique) < 2
+                return;
+            end
+
+
+            % -------------------------------------------------------------
+            % Do NOT extrapolate outside the calibrated usable signal range.
+            % -------------------------------------------------------------
+            if measuredIntensity < min(yUnique) || ...
+            measuredIntensity > max(yUnique)
+
+                predConc = NaN;
+                return;
+
+            end
+
+            % Predict x in log10(concentration + 1) space
+            predX = interp1( ...
+                yUnique, ...
+                xUnique, ...
+                measuredIntensity, ...
+                'linear');
+
+
+            if ~isfinite(predX)
+                return;
+            end
+
+
+            % Convert back to ordinary concentration units
+            predConc = 10.^predX - 1;
+
+        end
+
+        function predictTestConcentrations_(self)
+
+            N = numel(self.TestSampleInt);
+
+            if numel(self.TestActualConc) ~= N
+                error(['Number of test concentrations does not match ', ...
+                    'number of extracted test intensities.']);
+            end
+
+
+            predConc = nan(N,1);
+
+
+            for i = 1:N
+
+                % ---------------------------------------------------------
+                % If actual concentration is supplied:
+                % do NOT perform inference.
+                % ---------------------------------------------------------
+                if isfinite(self.TestActualConc(i))
+                    continue;
+                end
+
+
+                % ---------------------------------------------------------
+                % Unknown concentration:
+                % predict from measured test-line intensity.
+                % ---------------------------------------------------------
+                predConc(i) = ...
+                    self.inferConcentrationFromIntensity_( ...
+                        self.TestSampleInt(i));
+
+            end
+
+            self.TestPredictedConc = predConc;
+
         end
             
         function onRun_(self)
@@ -342,6 +1159,18 @@ classdef LFApp < handle
             if isempty(inputPath) || ~(isfolder(inputPath) || isfile(inputPath))
                 uialert(self.UIFigure,'Please select a valid data folder or calibration table file.','Input not found');
                 return;
+            end
+
+            % A new calibration fit is being generated.
+            % Test loading should not be available until this run succeeds.
+            self.HasCalibrationModel = false;
+
+            if ~isempty(self.TestBrowseButton) && isvalid(self.TestBrowseButton)
+                self.TestBrowseButton.Enable = 'off';
+            end
+
+            if ~isempty(self.OverlayTestButton) && isvalid(self.OverlayTestButton)
+                self.OverlayTestButton.Enable = 'off';
             end
 
             if isfile(inputPath)
@@ -452,15 +1281,55 @@ classdef LFApp < handle
     
                     self.setBusy_('Detecting test-line masks...');disp("Detecting test-line masks...");
                     postBlurSigma = 2;
-                    [scoreMaps, testlineMasks, peakColumns, profiles, baselines, diffs, priorBins, priorRel, outlierFlags] = ...
+                    %[scoreMaps, testlineMasks, peakColumns, profiles, baselines, diffs, priorBins, priorRel, outlierFlags] = ...
+                    [scoreMaps, testlineMasks, peakColumns, profiles, baselines, diffs, ...
+                        priorBins, priorRel, outlierFlags, signedTestlineLatent] = ...
                         detectTestlineMasks( rotatedStrips, stripMasks, self.x, ...
                                              blankLatent, blankMean, ...
                                              testlineLatent, brightMeanDefl, ...
                                              postBlurSigma, maskThreshold, minArea);
+
+                    % ---------- Cache calibration-derived image representation ----------
+                    % These quantities will later be reused for TEST images.
+                    self.CalBlankLatent = blankLatent;
+                    self.CalBlankMean   = blankMean;
+
+                    % IMPORTANT: use the SIGNED latent returned by detectTestlineMasks
+                    self.CalTestlineLatent = signedTestlineLatent;
+
+                    self.CalBrightMeanDefl = brightMeanDefl;
+
+                    % Spatial prior learned from the calibration data
+                    self.CalPriorBins = priorBins;
+                    self.CalPriorRel  = priorRel;
+
     
                     self.setBusy_('Standardizing test-line masks...');disp("Standardizing test-line masks...");
                     [stdTestlineMasks, ~, ~] = standardizeTestlineMask( ...
                         testlineMasks, scoreMaps, outlierFlags, self.x);
+
+                    % ---------- Learn standardized window geometry ----------
+                    maskWidths  = [];
+                    maskHeights = [];
+
+                    for k = 1:numel(stdTestlineMasks)
+
+                        M = stdTestlineMasks{k};
+
+                        if isempty(M) || ~any(M(:))
+                            continue;
+                        end
+
+                        maskWidths(end+1,1)  = sum(any(M,1)); %#ok<AGROW>
+                        maskHeights(end+1,1) = sum(any(M,2)); %#ok<AGROW>
+                    end
+
+                    if isempty(maskWidths) || isempty(maskHeights)
+                        error('Could not determine calibration test-line window dimensions.');
+                    end
+
+                    self.CalTestlineWidth  = round(median(maskWidths));
+                    self.CalTestlineHeight = round(median(maskHeights));
     
                     self.StdTestlineMasks = stdTestlineMasks;
                     self.ScoreMaps = scoreMaps;
@@ -731,6 +1600,80 @@ classdef LFApp < handle
                 self.ModelDirty = false;
                 self.ExportButton.Enable = 'on';
 
+                % -------------------------------------------------------------
+                % Re-evaluate previously loaded test samples against the newly
+                % fitted calibration model.
+                %
+                % We do NOT need to re-read the test images because their measured
+                % intensities are already cached.
+                % -------------------------------------------------------------
+                if ~isempty(self.TestSampleInt) && ...
+                ~isempty(self.TestActualConc)
+
+                    try
+
+                        self.predictTestConcentrations_();
+
+                        self.HasTestData = true;
+
+                        if ~isempty(self.OverlayTestButton) && ...
+                        isvalid(self.OverlayTestButton)
+
+                            self.OverlayTestButton.Enable = 'on';
+
+                        end
+
+                    catch ME
+
+                        % Calibration fit itself succeeded, but test inference did not.
+                        self.HasTestData = false;
+
+                        if ~isempty(self.OverlayTestButton) && ...
+                        isvalid(self.OverlayTestButton)
+
+                            self.OverlayTestButton.Enable = 'off';
+
+                        end
+
+                        fprintf( ...
+                            'Could not refresh test predictions: %s\n', ...
+                            ME.message);
+
+                    end
+
+                end
+
+                % -------------------------------------------------------------
+                % Raw-image TEST processing is possible only if this calibration
+                % was itself generated from image data and therefore contains the
+                % required image representation.
+                % -------------------------------------------------------------
+                self.HasCalibrationModel = ...
+                    ~useTableInput && ...
+                    ~isempty(self.CalBlankLatent) && ...
+                    ~isempty(self.CalBlankMean) && ...
+                    ~isempty(self.CalTestlineLatent) && ...
+                    ~isempty(self.CalBrightMeanDefl) && ...
+                    ~isempty(self.CalPriorBins) && ...
+                    ~isempty(self.CalPriorRel) && ...
+                    isfinite(self.CalTestlineWidth) && ...
+                    isfinite(self.CalTestlineHeight);
+
+                % Test data may now be loaded
+                if ~isempty(self.TestBrowseButton) && isvalid(self.TestBrowseButton)
+                    %self.TestBrowseButton.Enable = 'on';
+                    if self.HasCalibrationModel
+                        self.TestBrowseButton.Enable = 'on';
+                    else
+                        self.TestBrowseButton.Enable = 'off';
+                    end
+                end
+
+                % No test results yet, so overlay remains disabled
+                if ~self.HasTestData
+                    self.OverlayTestButton.Enable = 'off';
+                end
+
             catch ME
                 uialert(self.UIFigure, sprintf('Run pipeline failed:\n%s', ME.message), 'Run pipeline error');
                 fprintf('Run pipeline failed: %s\n', ME.message)
@@ -749,85 +1692,320 @@ classdef LFApp < handle
 
         end
 
+        % function onSelectFile_(self, highlightGlobalIdx)
+
+        %     if nargin < 2
+        %         highlightGlobalIdx = [];
+        %     end
+
+        %     % Display selected image in preview
+        %     if isempty(self.FileList.Items)
+        %         return;
+        %     end
+
+        %     selName = string(self.FileList.Value);
+        %     if selName == ""
+        %         return;
+        %     end
+
+        %     idx = find(selName == string(self.FileList.Items), 1, 'first');
+        %     if isempty(idx) || idx < 1 || idx > numel(self.ImageFiles)
+        %         return;
+        %     end
+
+        %     fpath = self.ImageFiles(idx);
+        %     try
+        %         I = self.safeReadImage_(fpath);
+        %         [H0, W0, ~] = size(I);
+        %         hImg = imagesc(self.ImageAxes, I);
+                
+        %         % Make the image clickable: enable mouse hit detection and trigger
+        %         % self.onImageClick_ when the user clicks anywhere on the image.
+        %         set(hImg,'HitTest','on','PickableParts','all','ButtonDownFcn',@(s,e) self.onImageClick_(s,e));
+                
+        %         axis(self.ImageAxes,'image');
+        %         pbaspect(self.ImageAxes,[7 5 1]);
+        %         colormap(self.ImageAxes, gray);
+        %         self.setStatus_(sprintf('Previewing: %s', selName));
+
+        %         % Determine if processLFA rotated this file (grid sidecar + W0>H0)
+        %         [folder, base, ~] = fileparts(char(fpath));
+        %         isGrid   = (exist(fullfile(folder, [base '.xlsx']), 'file') == 2) || ...
+        %                    (exist(fullfile(folder, [base '.csv']), 'file') == 2);
+        %         didCW90  = isGrid && (W0 > H0);        % matches processLFA's imrotate(..., -90)
+        %         angleApplied = -90 * double(didCW90);  % -90 if rotated, else 0
+
+        %         % Overlay mapped bboxes that belong to this file
+        %         if ~isempty(self.BBoxes) && ~isempty(self.FileIDs)
+        %             delete(findall(self.ImageAxes,'Type','rectangle'));
+        %             hold(self.ImageAxes,'on');
+        %             mask = strcmp(string(self.FileIDs), string(selName));
+        %             if any(mask)
+        %                 BBrot = self.BBoxes(mask, :);                        % in rotated frame
+        %                 idxs  = find(mask);                                % global indices
+        %                 BB0   = self.mapBoxesFromRotatedToOriginal_(BBrot, H0, W0, angleApplied);
+        %                 for r = 1:size(BB0,1)
+        %                     rectangle(self.ImageAxes, 'Position', BB0(r,:), ...
+        %                         'EdgeColor','y','LineWidth',1.2, 'HitTest','off');
+
+        %                     if ~isempty(highlightGlobalIdx) && (idxs(r) == highlightGlobalIdx)
+        %                         rectangle(self.ImageAxes, 'Position', BB0(r,:), ...
+        %                         'EdgeColor','g','LineWidth',2.5, 'HitTest','off');
+        %                     end
+
+        %                 end                       
+
+        %                 % cache for fast clicks
+        %                 self.CurrentBB0  = BB0;
+        %                 self.CurrentIdxs = idxs;
+        %             end
+        %             hold(self.ImageAxes,'off');
+
+
+        %         end
+
+        %     catch ME
+        %         fprintf('Preview failed: %s\n', ME.message)
+        %         self.setStatus_(sprintf('Preview failed: %s', ME.message));
+        %     end
+        % end
+
         function onSelectFile_(self, highlightGlobalIdx)
 
             if nargin < 2
                 highlightGlobalIdx = [];
             end
 
-            % Display selected image in preview
+            % -------------------------------------------------------------
+            % Nothing selected
+            % -------------------------------------------------------------
             if isempty(self.FileList.Items)
                 return;
             end
 
-            selName = string(self.FileList.Value);
-            if selName == ""
+            selDisplay = string(self.FileList.Value);
+
+            if selDisplay == ""
                 return;
             end
 
-            idx = find(selName == string(self.FileList.Items), 1, 'first');
-            if isempty(idx) || idx < 1 || idx > numel(self.ImageFiles)
+
+            % -------------------------------------------------------------
+            % Find the selected navigator row
+            % -------------------------------------------------------------
+            listPos = find( ...
+                selDisplay == string(self.FileList.Items), ...
+                1, ...
+                'first');
+
+            if isempty(listPos)
                 return;
             end
 
-            fpath = self.ImageFiles(idx);
+
+            % -------------------------------------------------------------
+            % Determine whether this is FIT or TEST data
+            % -------------------------------------------------------------
+            if numel(self.FileListDatasetType) < listPos || ...
+            numel(self.FileListDatasetIndex) < listPos
+
+                % Fallback for the old navigator before test data exist
+                datasetType = "fit";
+                localFileIdx = listPos;
+
+            else
+
+                datasetType = ...
+                    self.FileListDatasetType(listPos);
+
+                localFileIdx = ...
+                    self.FileListDatasetIndex(listPos);
+
+            end
+
+
+            % -------------------------------------------------------------
+            % Select dataset-specific arrays
+            % -------------------------------------------------------------
+            switch datasetType
+
+                case "fit"
+
+                    if localFileIdx < 1 || ...
+                    localFileIdx > numel(self.ImageFiles)
+                        return;
+                    end
+
+                    fpath   = self.ImageFiles(localFileIdx);
+                    allBB   = self.BBoxes;
+                    allIDs  = self.FileIDs;
+
+
+                case "test"
+
+                    if localFileIdx < 1 || ...
+                    localFileIdx > numel(self.TestImageFiles)
+                        return;
+                    end
+
+                    fpath   = self.TestImageFiles(localFileIdx);
+                    allBB   = self.TestBBoxes;
+                    allIDs  = self.TestFileIDs;
+
+
+                otherwise
+
+                    return;
+
+            end
+
+
+            % Remember which dataset is currently being displayed
+            self.CurrentPreviewDataset = datasetType;
+
+
             try
+
+                % ---------------------------------------------------------
+                % Read original source image
+                % ---------------------------------------------------------
                 I = self.safeReadImage_(fpath);
+
                 [H0, W0, ~] = size(I);
+
+
+                cla(self.ImageAxes);
+
                 hImg = imagesc(self.ImageAxes, I);
-                
-                % Make the image clickable: enable mouse hit detection and trigger
-                % self.onImageClick_ when the user clicks anywhere on the image.
-                set(hImg,'HitTest','on','PickableParts','all','ButtonDownFcn',@(s,e) self.onImageClick_(s,e));
-                
+
+                set(hImg, ...
+                    'HitTest','on', ...
+                    'PickableParts','all', ...
+                    'ButtonDownFcn',@(s,e) self.onImageClick_(s,e));
+
+
                 axis(self.ImageAxes,'image');
                 pbaspect(self.ImageAxes,[7 5 1]);
                 colormap(self.ImageAxes, gray);
-                self.setStatus_(sprintf('Previewing: %s', selName));
 
-                % Determine if processLFA rotated this file (grid sidecar + W0>H0)
+
+                self.setStatus_(sprintf( ...
+                    'Previewing: %s', ...
+                    selDisplay));
+
+
+                % ---------------------------------------------------------
+                % Get the RAW filename without [FIT]/[TEST] prefix.
+                %
+                % FileIDs contains the original filename.
+                % ---------------------------------------------------------
+                [~, sourceBase, sourceExt] = ...
+                    fileparts(char(fpath));
+
+                sourceName = ...
+                    string(sourceBase) + string(sourceExt);
+
+
+                % ---------------------------------------------------------
+                % Determine whether processLFA rotated the original image.
+                %
+                % Existing processLFA behaviour:
+                % a per-holder concentration grid causes a landscape image
+                % to be rotated clockwise before strip extraction.
+                % ---------------------------------------------------------
                 [folder, base, ~] = fileparts(char(fpath));
-                isGrid   = (exist(fullfile(folder, [base '.xlsx']), 'file') == 2) || ...
-                           (exist(fullfile(folder, [base '.csv']), 'file') == 2);
-                didCW90  = isGrid && (W0 > H0);        % matches processLFA's imrotate(..., -90)
-                angleApplied = -90 * double(didCW90);  % -90 if rotated, else 0
 
-                % Overlay mapped bboxes that belong to this file
-                if ~isempty(self.BBoxes) && ~isempty(self.FileIDs)
-                    delete(findall(self.ImageAxes,'Type','rectangle'));
-                    hold(self.ImageAxes,'on');
-                    mask = strcmp(string(self.FileIDs), string(selName));
+                isGrid = ...
+                    exist(fullfile(folder, [base '.xlsx']), 'file') == 2 || ...
+                    exist(fullfile(folder, [base '.csv']),  'file') == 2;
+
+                didCW90 = isGrid && (W0 > H0);
+
+                angleApplied = -90 * double(didCW90);
+
+
+                % Clear old preview cache
+                self.CurrentBB0  = [];
+                self.CurrentIdxs = [];
+
+                delete(findall(self.ImageAxes,'Type','rectangle'));
+
+
+                % ---------------------------------------------------------
+                % Draw bounding boxes belonging to this source image
+                % ---------------------------------------------------------
+                if ~isempty(allBB) && ~isempty(allIDs)
+
+                    mask = strcmp( ...
+                        string(allIDs), ...
+                        sourceName);
+
                     if any(mask)
-                        BBrot = self.BBoxes(mask, :);                        % in rotated frame
-                        idxs  = find(mask);                                % global indices
-                        BB0   = self.mapBoxesFromRotatedToOriginal_(BBrot, H0, W0, angleApplied);
-                        for r = 1:size(BB0,1)
-                            rectangle(self.ImageAxes, 'Position', BB0(r,:), ...
-                                'EdgeColor','y','LineWidth',1.2, 'HitTest','off');
 
-                            if ~isempty(highlightGlobalIdx) && (idxs(r) == highlightGlobalIdx)
-                                rectangle(self.ImageAxes, 'Position', BB0(r,:), ...
-                                'EdgeColor','g','LineWidth',2.5, 'HitTest','off');
+                        BBrot = allBB(mask, :);
+
+                        % Dataset-local strip indices
+                        idxs = find(mask);
+
+                        BB0 = self.mapBoxesFromRotatedToOriginal_( ...
+                            BBrot, ...
+                            H0, ...
+                            W0, ...
+                            angleApplied);
+
+
+                        hold(self.ImageAxes,'on');
+
+
+                        for r = 1:size(BB0,1)
+
+                            % Normal detected strip
+                            rectangle( ...
+                                self.ImageAxes, ...
+                                'Position', BB0(r,:), ...
+                                'EdgeColor','y', ...
+                                'LineWidth',1.2, ...
+                                'HitTest','off');
+
+
+                            % Highlight requested strip
+                            if ~isempty(highlightGlobalIdx) && ...
+                            idxs(r) == highlightGlobalIdx
+
+                                rectangle( ...
+                                    self.ImageAxes, ...
+                                    'Position',BB0(r,:), ...
+                                    'EdgeColor','g', ...
+                                    'LineWidth',2.5, ...
+                                    'HitTest','off');
+
                             end
 
-                        end                       
+                        end
 
-                        % cache for fast clicks
+
+                        hold(self.ImageAxes,'off');
+
+
+                        % Cache boxes and indices for image clicking
                         self.CurrentBB0  = BB0;
                         self.CurrentIdxs = idxs;
-                    end
-                    hold(self.ImageAxes,'off');
 
+                    end
 
                 end
 
 
-
-
             catch ME
-                fprintf('Preview failed: %s\n', ME.message)
-                self.setStatus_(sprintf('Preview failed: %s', ME.message));
+
+                fprintf('Preview failed: %s\n', ME.message);
+
+                self.setStatus_(sprintf( ...
+                    'Preview failed: %s', ...
+                    ME.message));
+
             end
+
         end
 
         function BB0 = mapBoxesFromRotatedToOriginal_(~, BBrot, H0, W0, angleApplied)
@@ -880,8 +2058,57 @@ classdef LFApp < handle
         function onImageClick_(self, ~, ~)
             try
                 % Fast-path guards
-                if isempty(self.RawStrips) || isempty(self.CurrentBB0) || isempty(self.CurrentIdxs)
-                    self.setStatus_('No strip boxes for the current preview.'); return;
+                % if isempty(self.RawStrips) || isempty(self.CurrentBB0) || isempty(self.CurrentIdxs)
+                %     self.setStatus_('No strip boxes for the current preview.'); return;
+                % end
+
+                % ---------------------------------------------------------
+                % Fast-path guards
+                % ---------------------------------------------------------
+                if isempty(self.CurrentBB0) || isempty(self.CurrentIdxs)
+
+                    self.setStatus_( ...
+                        'No strip boxes for the current preview.');
+
+                    return;
+
+                end
+
+
+                % ---------------------------------------------------------
+                % Select dataset currently shown in ImageAxes
+                % ---------------------------------------------------------
+                datasetType = self.CurrentPreviewDataset;
+
+
+                if datasetType == "test"
+
+                    rawStrips = self.TestRawStrips;
+                    rotatedStrips = self.TestRotatedStrips;
+
+                    stripMasks = self.TestStripMasks;
+                    stdMasks   = self.TestStdTestlineMasks;
+                    scoreMaps  = self.TestScoreMaps;
+
+                else
+
+                    rawStrips = self.RawStrips;
+                    rotatedStrips = self.RotatedStrips;
+
+                    stripMasks = self.StripMasks;
+                    stdMasks   = self.StdTestlineMasks;
+                    scoreMaps  = self.ScoreMaps;
+
+                end
+
+
+                if isempty(rawStrips)
+
+                    self.setStatus_( ...
+                        'No strip data for the current preview.');
+
+                    return;
+
                 end
 
                 % ensure the cache matches the currently highlighted file
@@ -908,41 +2135,103 @@ classdef LFApp < handle
                 % ---- Gather data for visualization ----
                 % 1) Strip image: prefer deskewed/rotated if available
                 Istrip = [];
-                if ~isempty(self.RotatedStrips) && numel(self.RotatedStrips) >= gidx && ~isempty(self.RotatedStrips{gidx})
-                    Istrip = self.RotatedStrips{gidx};
-                elseif numel(self.RawStrips) >= gidx && ~isempty(self.RawStrips{gidx})
-                    Istrip = self.RawStrips{gidx};
+                % if ~isempty(self.RotatedStrips) && numel(self.RotatedStrips) >= gidx && ~isempty(self.RotatedStrips{gidx})
+                %     Istrip = self.RotatedStrips{gidx};
+                % elseif numel(self.RawStrips) >= gidx && ~isempty(self.RawStrips{gidx})
+                %     Istrip = self.RawStrips{gidx};
+                % else
+                %     self.setStatus_(sprintf('No image for strip %d.', gidx)); return;
+                % end
+
+                if ~isempty(rotatedStrips) && ...
+                    numel(rotatedStrips) >= gidx && ...
+                    ~isempty(rotatedStrips{gidx})
+
+                    Istrip = rotatedStrips{gidx};
+
+                elseif numel(rawStrips) >= gidx && ...
+                    ~isempty(rawStrips{gidx})
+
+                    Istrip = rawStrips{gidx};
+
                 else
-                    self.setStatus_(sprintf('No image for strip %d.', gidx)); return;
+
+                    self.setStatus_(sprintf( ...
+                        'No image for strip %d.', ...
+                        gidx));
+
+                    return;
+
                 end
 
                 % 2) Standardized test-line mask (fallback to StripMasks if no standardized one)
                 mask_i = [];
-                if isprop(self,'StdTestlineMasks') && ~isempty(self.StdTestlineMasks) ...
-                        && numel(self.StdTestlineMasks) >= gidx
-                    mask_i = self.StdTestlineMasks{gidx};
-                elseif ~isempty(self.StripMasks) && numel(self.StripMasks) >= gidx
-                    mask_i = self.StripMasks{gidx};
+                % if isprop(self,'StdTestlineMasks') && ~isempty(self.StdTestlineMasks) ...
+                %         && numel(self.StdTestlineMasks) >= gidx
+                %     mask_i = self.StdTestlineMasks{gidx};
+                % elseif ~isempty(self.StripMasks) && numel(self.StripMasks) >= gidx
+                %     mask_i = self.StripMasks{gidx};
+                % end
+                if ~isempty(stdMasks) && ...
+                numel(stdMasks) >= gidx && ...
+                ~isempty(stdMasks{gidx})
+
+                    mask_i = stdMasks{gidx};
+
+                elseif ~isempty(stripMasks) && ...
+                    numel(stripMasks) >= gidx
+
+                    mask_i = stripMasks{gidx};
+
                 end
 
                 % 3) Score map ( fall back to mask as proxy if absent)
                 scoreMap = [];
-                if isprop(self,'ScoreMaps') && ~isempty(self.ScoreMaps) ...
-                        && numel(self.ScoreMaps) >= gidx && ~isempty(self.ScoreMaps{gidx})
-                    scoreMap = self.ScoreMaps{gidx};
+                % if isprop(self,'ScoreMaps') && ~isempty(self.ScoreMaps) ...
+                %         && numel(self.ScoreMaps) >= gidx && ~isempty(self.ScoreMaps{gidx})
+                %     scoreMap = self.ScoreMaps{gidx};
+                % elseif ~isempty(mask_i)
+                %     scoreMap = double(mask_i);   % simple proxy visualization
+                % else
+                %     % Should be gray, but just in case
+                %     if ndims(Istrip) == 3
+                %         scoreMap = zeros(size(rgb2gray(Istrip)), 'double');
+                %     else
+                %         scoreMap = zeros(size(Istrip), 'double');
+                %     end
+                % end
+                if ~isempty(scoreMaps) && ...
+                numel(scoreMaps) >= gidx && ...
+                ~isempty(scoreMaps{gidx})
+
+                    scoreMap = scoreMaps{gidx};
+
                 elseif ~isempty(mask_i)
-                    scoreMap = double(mask_i);   % simple proxy visualization
+
+                    scoreMap = double(mask_i);
+
                 else
-                    % Should be gray, but just in case
+
                     if ndims(Istrip) == 3
-                        scoreMap = zeros(size(rgb2gray(Istrip)), 'double');
+                        scoreMap = zeros( ...
+                            size(rgb2gray(Istrip)), ...
+                            'double');
                     else
-                        scoreMap = zeros(size(Istrip), 'double');
+                        scoreMap = zeros( ...
+                            size(Istrip), ...
+                            'double');
                     end
+
                 end
 
                 % 4) Outlier flag (optional)
-                isOutlier = self.outlierFlagAt_(gidx);
+                %isOutlier = self.outlierFlagAt_(gidx);
+                if datasetType == "fit"
+                    isOutlier = self.outlierFlagAt_(gidx);
+                else
+                    % Calibration outlier flags do not apply to test samples
+                    isOutlier = false;
+                end
                 
                 if isOutlier
                     rectColor = 'm';        % magenta
@@ -955,8 +2244,52 @@ classdef LFApp < handle
                         
                 % 5) Concentration label (optional)
                 concTxt = '';
-                if ~isempty(self.x) && numel(self.x) >= gidx && ~isempty(self.x(gidx))
-                    concTxt = sprintf('Conc = %.3g', self.x(gidx));
+                % if ~isempty(self.x) && numel(self.x) >= gidx && ~isempty(self.x(gidx))
+                %     concTxt = sprintf('Conc = %.3g', self.x(gidx));
+                % end
+
+                if datasetType == "fit"
+
+                    % Calibration/fitting concentration
+                    if numel(self.x) >= gidx && ...
+                    isfinite(self.x(gidx))
+
+                        concTxt = sprintf( ...
+                            'Conc = %.3g', ...
+                            self.x(gidx));
+
+                    end
+
+                else
+
+                    % ---------------------------------------------------------
+                    % TEST sample
+                    %
+                    % Prefer supplied actual concentration.
+                    % If unavailable, display inferred concentration.
+                    % ---------------------------------------------------------
+                    if numel(self.TestActualConc) >= gidx && ...
+                    isfinite(self.TestActualConc(gidx))
+
+                        concTxt = sprintf( ...
+                            'Actual Conc = %.3g', ...
+                            self.TestActualConc(gidx));
+
+
+                    elseif numel(self.TestPredictedConc) >= gidx && ...
+                        isfinite(self.TestPredictedConc(gidx))
+
+                        concTxt = sprintf( ...
+                            'Predicted Conc = %.3g', ...
+                            self.TestPredictedConc(gidx));
+
+                    else
+
+                        concTxt = ...
+                            'Concentration outside inference range';
+
+                    end
+
                 end
 
                 % 6) Compute bbox from mask in *strip coordinates*
@@ -975,9 +2308,18 @@ classdef LFApp < handle
                 wp = self.WindowParams;
                 scrsz = get(groot, 'ScreenSize');
                 pos = [1, wp.windows_bar_ofst, scrsz(3)*wp.width_porp, scrsz(4)-wp.height_ofst];
-                f = uifigure('Name', sprintf('Strip details â€“ %s', selName), ...
-                           'Position', pos);
-                f.AutoResizeChildren = 'off';
+                %f = uifigure('Name', sprintf('Strip details â€“ %s', selName), ...
+                           %'Position', pos);
+                %f.AutoResizeChildren = 'off';
+                if datasetType == "test"
+                    detailPrefix = 'TEST strip details';
+                else
+                    detailPrefix = 'FIT strip details';
+                end
+
+                f = uifigure( ...
+                    'Name', sprintf('%s - %s', detailPrefix, selName), ...
+                    'Position', pos);
 
                 %f = uifigure('Name', sprintf('Strip details â€“ %s', selName), ...
                 %            'Position', [120 120 820 650]);
@@ -1409,6 +2751,21 @@ classdef LFApp < handle
                 );
 
                 self.ModelDirty = true;
+
+                % Existing test concentration predictions were produced using
+                % the previous calibration model and are therefore stale.
+
+                if ~isempty(self.TestBrowseButton) && isvalid(self.TestBrowseButton)
+                    self.TestBrowseButton.Enable = 'off';
+                end
+
+                % Existing test overlay/predictions are also stale
+                if ~isempty(self.OverlayTestButton) && isvalid(self.OverlayTestButton)
+                    self.OverlayTestButton.Enable = 'off';
+                end
+
+                self.invalidateTestPredictions_();
+
                 self.markPlotNeedsRerun_();
                 if ~isempty(self.ExportButton) && isvalid(self.ExportButton)
                     self.ExportButton.Enable = 'off';
@@ -1684,10 +3041,62 @@ classdef LFApp < handle
                 selectedGlobalIdx = mapIdx(idxNearest);
                 
                 % Select the file and refresh the preview
-                selectedFileName = string(self.FileIDs{selectedGlobalIdx});
-                self.FileList.Value = selectedFileName;
+                %selectedFileName = string(self.FileIDs{selectedGlobalIdx});
+                %self.FileList.Value = selectedFileName;
 
-                self.onSelectFile_(selectedGlobalIdx);  % repaints rectangles for that image
+                %self.onSelectFile_(selectedGlobalIdx);  % repaints rectangles for that image
+
+                % -------------------------------------------------------------
+                % Select the FIT source image corresponding to this calibration
+                % strip, even when the navigator contains [FIT]/[TEST] labels.
+                % -------------------------------------------------------------
+
+                selectedFileName = string(self.FileIDs{selectedGlobalIdx});
+
+                % Build filenames corresponding to self.ImageFiles
+                fitNames = strings(numel(self.ImageFiles), 1);
+
+                for k = 1:numel(self.ImageFiles)
+                    [~, name, ext] = fileparts(self.ImageFiles(k));
+                    fitNames(k) = string(name) + string(ext);
+
+                end
+
+                % Find which fitting source image contains this strip
+                localFileIdx = find( ...
+                    fitNames == selectedFileName, ...
+                    1, ...
+                    'first');
+
+                if isempty(localFileIdx)
+                    self.setStatus_(sprintf( ...
+                        'Could not locate fitting source image: %s', ...
+                        selectedFileName));
+                    return;
+
+                end
+
+                % Find the corresponding row in the combined navigator
+                navRow = find( ...
+                    self.FileListDatasetType == "fit" & ...
+                    self.FileListDatasetIndex == localFileIdx, ...
+                    1, ...
+                    'first');
+
+
+                if isempty(navRow)
+                    self.setStatus_( ...
+                        'Could not locate fitting image in the navigator.');
+                    return;
+
+                end
+
+                % Select the correct navigator entry
+                self.FileList.Value = ...
+                    self.FileList.Items{navRow};
+
+                % Refresh image and highlight the selected calibration strip
+                self.onSelectFile_(selectedGlobalIdx);
 
 
                 % Specifically to handle right click
@@ -1695,7 +3104,10 @@ classdef LFApp < handle
                 self.LastClickedGlobalIx = selectedGlobalIdx;
 
             catch ME
-                uialert(dlg, sprintf('Marker clicked failed:\n%s', ME.message), 'Marker click error');
+                uialert(self.UIFigure, ...
+                        sprintf('Marker click failed:\n%s', ME.message), ...
+                        'Marker click error');
+                %uialert(dlg, sprintf('Marker clicked failed:\n%s', ME.message), 'Marker click error');
             end
 
         end
@@ -1733,6 +3145,19 @@ classdef LFApp < handle
             self.OutlierFlags.final = ( auto | (ovr==+1) ) & ~(ovr==-1);
 
             self.ModelDirty = true;   % user changed outlier set; model not recomputed yet
+            % Changing which calibration points are used changes the GP model,
+            % so any previous test concentration predictions are now stale.
+
+            if ~isempty(self.TestBrowseButton) && isvalid(self.TestBrowseButton)
+                self.TestBrowseButton.Enable = 'off';
+            end
+
+            % Existing test overlay/predictions are also stale
+            if ~isempty(self.OverlayTestButton) && isvalid(self.OverlayTestButton)
+                self.OverlayTestButton.Enable = 'off';
+            end
+
+            self.invalidateTestPredictions_();
 
             % Two-line title to indicate the model wasnâ€™t recomputed yet
             if isempty(self.PlotAxes) || ~isvalid(self.PlotAxes)
@@ -1879,11 +3304,44 @@ classdef LFApp < handle
                 overMarker = false;
                 ln = ancestor(obj, 'matlab.graphics.chart.primitive.Line');
 
+                % if ~isempty(ln) && isvalid(ln)
+                %     if ( ~isempty(self.CalibrationUsedLineHandle)  && isvalid(self.CalibrationUsedLineHandle)  && isequal(ln, self.CalibrationUsedLineHandle) ) || ...
+                %     ( ~isempty(self.CalibrationOutlierLineHandle) && isvalid(self.CalibrationOutlierLineHandle) && isequal(ln, self.CalibrationOutlierLineHandle) )
+                %         overMarker = true;
+                %     end
+                % end
+
                 if ~isempty(ln) && isvalid(ln)
-                    if ( ~isempty(self.CalibrationUsedLineHandle)  && isvalid(self.CalibrationUsedLineHandle)  && isequal(ln, self.CalibrationUsedLineHandle) ) || ...
-                    ( ~isempty(self.CalibrationOutlierLineHandle) && isvalid(self.CalibrationOutlierLineHandle) && isequal(ln, self.CalibrationOutlierLineHandle) )
-                        overMarker = true;
+                    % Calibration point?
+                    overCalibrationMarker = ...
+                        (~isempty(self.CalibrationUsedLineHandle) && ...
+                        isvalid(self.CalibrationUsedLineHandle) && ...
+                        isequal(ln, self.CalibrationUsedLineHandle)) || ...
+                        (~isempty(self.CalibrationOutlierLineHandle) && ...
+                        isvalid(self.CalibrationOutlierLineHandle) && ...
+                        isequal(ln, self.CalibrationOutlierLineHandle));
+
+
+                    % Test point?
+                    overTestMarker = false;
+
+                    if ~isempty(self.TestPlotHandle)
+
+                        validTestHandles = ...
+                            self.TestPlotHandle(isvalid(self.TestPlotHandle));
+
+                        for k = 1:numel(validTestHandles)
+                            if isequal(ln, validTestHandles(k))
+                                overTestMarker = true;
+                                break;
+                            end
+
+                        end
                     end
+
+                    overMarker = ...
+                        overCalibrationMarker || overTestMarker;
+
                 end
 
                 % --- 2) Hover over image with active boxes
@@ -1907,6 +3365,390 @@ classdef LFApp < handle
 
         end
 
+        function onOverlayTest_(self)
+
+            % -------------------------------------------------------------
+            % Basic checks
+            % -------------------------------------------------------------
+            if ~self.HasTestData
+
+                uialert(self.UIFigure, ...
+                    'No processed test data are available.', ...
+                    'No test data');
+
+                return;
+            end
+
+
+            if self.ModelDirty
+
+                uialert(self.UIFigure, ...
+                    ['The calibration model has changed. ', ...
+                    'Please run the pipeline again before overlaying test points.'], ...
+                    'Calibration needs refitting');
+
+                return;
+            end
+
+
+            if isempty(self.TestSampleInt)
+
+                uialert(self.UIFigure, ...
+                    'No test intensities are available.', ...
+                    'No test intensities');
+
+                return;
+            end
+
+            % -------------------------------------------------------------
+            % Remove an existing test overlay so repeated button presses
+            % do not duplicate points
+            % -------------------------------------------------------------
+            if ~isempty(self.TestPlotHandle)
+
+                validHandles = self.TestPlotHandle( ...
+                    isvalid(self.TestPlotHandle));
+
+                if ~isempty(validHandles)
+                    delete(validHandles);
+                end
+
+            end
+
+            self.TestPlotHandle = ...
+                matlab.graphics.chart.primitive.Line.empty;
+
+            % -------------------------------------------------------------
+            % Known test samples:
+            % use ACTUAL concentration
+            % -------------------------------------------------------------
+            knownMask = ...
+                isfinite(self.TestActualConc) & ...
+                isfinite(self.TestSampleInt) & ...
+                self.TestActualConc >= 0;
+
+            % -------------------------------------------------------------
+            % Unknown test samples:
+            % use PREDICTED concentration
+            % -------------------------------------------------------------
+            predictedMask = ...
+                ~isfinite(self.TestActualConc) & ...
+                isfinite(self.TestPredictedConc) & ...
+                isfinite(self.TestSampleInt) & ...
+                self.TestPredictedConc >= 0;
+
+            knownIdx = find(knownMask);
+            predictedIdx = find(predictedMask);
+
+            if isempty(knownIdx) && isempty(predictedIdx)
+
+                uialert(self.UIFigure, ...
+                    ['None of the test samples have a plottable actual ', ...
+                    'or predicted concentration.'], ...
+                    'No plottable test points');
+
+                return;
+            end
+
+            ax = self.PlotAxes;
+
+            wasHold = ishold(ax);
+            hold(ax, 'on');
+
+
+            testHandles = ...
+                matlab.graphics.chart.primitive.Line.empty;
+
+            % -------------------------------------------------------------
+            % Plot test samples with KNOWN concentrations
+            % -------------------------------------------------------------
+            if ~isempty(knownIdx)
+
+                xKnown = log10( ...
+                    self.TestActualConc(knownIdx) + 1);
+
+                yKnown = ...
+                    self.TestSampleInt(knownIdx);
+
+
+                hKnown = plot(ax, ...
+                    xKnown, ...
+                    yKnown, ...
+                    '^', ...
+                    'LineStyle','none', ...
+                    'MarkerSize',8, ...
+                    'LineWidth',1.2, ...
+                    'MarkerFaceColor',[0.20 0.70 0.20], ...
+                    'MarkerEdgeColor','k', ...
+                    'DisplayName','Test - actual concentration');
+
+
+                hKnown.UserData = struct( ...
+                    'globalIdx', knownIdx, ...
+                    'testType', "actual");
+
+
+                set(hKnown, ...
+                    'HitTest','on', ...
+                    'PickableParts','all', ...
+                    'ButtonDownFcn', ...
+                    @(src,evt) self.onTestMarkerClick_(src,evt));
+
+
+                testHandles(end+1) = hKnown;
+
+            end
+
+
+            % -------------------------------------------------------------
+            % Plot test samples with PREDICTED concentrations
+            % -------------------------------------------------------------
+            if ~isempty(predictedIdx)
+
+                xPred = log10( ...
+                    self.TestPredictedConc(predictedIdx) + 1);
+
+                yPred = ...
+                    self.TestSampleInt(predictedIdx);
+
+
+                hPred = plot(ax, ...
+                    xPred, ...
+                    yPred, ...
+                    'd', ...
+                    'LineStyle','none', ...
+                    'MarkerSize',8, ...
+                    'LineWidth',1.4, ...
+                    'MarkerFaceColor',[1.00 0.65 0.15], ...
+                    'MarkerEdgeColor','k', ...
+                    'DisplayName','Test - predicted concentration');
+
+
+                hPred.UserData = struct( ...
+                    'globalIdx', predictedIdx, ...
+                    'testType', "predicted");
+
+
+                set(hPred, ...
+                    'HitTest','on', ...
+                    'PickableParts','all', ...
+                    'ButtonDownFcn', ...
+                    @(src,evt) self.onTestMarkerClick_(src,evt));
+
+
+                testHandles(end+1) = hPred;
+
+            end
+
+            self.TestPlotHandle = testHandles;
+
+            if ~wasHold
+                hold(ax, 'off');
+            end
+
+            legend(ax, 'show');
+
+            self.setStatus_(sprintf( ...
+                'Overlayed %d test point(s): %d actual, %d predicted.', ...
+                numel(knownIdx) + numel(predictedIdx), ...
+                numel(knownIdx), ...
+                numel(predictedIdx)));
+
+        end
+
+        function onTestMarkerClick_(self, src, event)
+
+            try
+
+                if isempty(src) || ~isvalid(src)
+                    return;
+                end
+
+                % ---------------------------------------------------------
+                % Find which marker in this plotted series was clicked
+                % ---------------------------------------------------------
+                pt = event.IntersectionPoint;
+
+                clickedX = pt(1);
+                clickedY = pt(2);
+
+
+                xData = src.XData(:);
+                yData = src.YData(:);
+
+
+                if isempty(xData) || isempty(yData)
+                    return;
+                end
+
+
+                % Nearest plotted marker
+                d2 = ...
+                    (xData - clickedX).^2 + ...
+                    (yData - clickedY).^2;
+
+                [~, idxNearest] = min(d2);
+
+
+                % ---------------------------------------------------------
+                % Convert plotted-point index back to TEST strip index
+                % ---------------------------------------------------------
+                if ~isstruct(src.UserData) || ...
+                ~isfield(src.UserData, 'globalIdx')
+
+                    self.setStatus_( ...
+                        'Test point mapping information is missing.');
+
+                    return;
+
+                end
+
+
+                mapIdx = src.UserData.globalIdx;
+
+
+                if idxNearest > numel(mapIdx)
+
+                    self.setStatus_( ...
+                        'Test point mapping index is out of range.');
+
+                    return;
+
+                end
+
+                selectedTestIdx = mapIdx(idxNearest);
+
+                % ---------------------------------------------------------
+                % Select corresponding [TEST] source image and highlight
+                % the clicked strip
+                % ---------------------------------------------------------
+                self.selectTestStripInNavigator_(selectedTestIdx);
+
+            catch ME
+
+                uialert(self.UIFigure, ...
+                    sprintf('Test marker click failed:\n%s', ME.message), ...
+                    'Test marker error');
+
+            end
+
+        end
+
+        function selectTestStripInNavigator_(self, testStripIdx)
+
+            % -------------------------------------------------------------
+            % Validate test-strip index
+            % -------------------------------------------------------------
+            if ~isscalar(testStripIdx) || ...
+            testStripIdx < 1 || ...
+            testStripIdx > numel(self.TestFileIDs)
+
+                self.setStatus_( ...
+                    'Invalid test strip index.');
+
+                return;
+
+            end
+
+
+            % Source filename for this test strip
+            selectedFileName = ...
+                string(self.TestFileIDs{testStripIdx});
+
+
+            % -------------------------------------------------------------
+            % Find this source image inside TestImageFiles
+            % -------------------------------------------------------------
+            testNames = strings( ...
+                numel(self.TestImageFiles), 1);
+
+
+            for k = 1:numel(self.TestImageFiles)
+
+                [~, name, ext] = ...
+                    fileparts(self.TestImageFiles(k));
+
+                testNames(k) = ...
+                    string(name) + string(ext);
+
+            end
+
+
+            localFileIdx = find( ...
+                testNames == selectedFileName, ...
+                1, ...
+                'first');
+
+
+            if isempty(localFileIdx)
+
+                self.setStatus_(sprintf( ...
+                    'Could not locate test source image: %s', ...
+                    selectedFileName));
+
+                return;
+
+            end
+
+
+            % -------------------------------------------------------------
+            % Find the corresponding row of the combined FileList
+            % -------------------------------------------------------------
+            navRow = find( ...
+                self.FileListDatasetType == "test" & ...
+                self.FileListDatasetIndex == localFileIdx, ...
+                1, ...
+                'first');
+
+
+            if isempty(navRow)
+
+                self.setStatus_( ...
+                    'Could not locate the test image in the navigator.');
+
+                return;
+
+            end
+
+
+            % -------------------------------------------------------------
+            % Select [TEST] file
+            % -------------------------------------------------------------
+            self.FileList.Value = ...
+                self.FileList.Items{navRow};
+
+
+            % Refresh preview and highlight the clicked test strip
+            self.onSelectFile_(testStripIdx);
+
+            % -------------------------------------------------------------
+            % Status message
+            % -------------------------------------------------------------
+            if numel(self.TestActualConc) >= testStripIdx && ...
+            isfinite(self.TestActualConc(testStripIdx))
+
+                self.setStatus_(sprintf( ...
+                    'Selected TEST strip %d: actual concentration %.3g.', ...
+                    testStripIdx, ...
+                    self.TestActualConc(testStripIdx)));
+
+            elseif numel(self.TestPredictedConc) >= testStripIdx && ...
+                isfinite(self.TestPredictedConc(testStripIdx))
+
+                self.setStatus_(sprintf( ...
+                    'Selected TEST strip %d: predicted concentration %.3g.', ...
+                    testStripIdx, ...
+                    self.TestPredictedConc(testStripIdx)));
+
+            else
+
+                self.setStatus_(sprintf( ...
+                    'Selected TEST strip %d.', ...
+                    testStripIdx));
+
+            end
+
+        end
 
         function setBusy_(self, msg)
             if nargin < 2 || isempty(msg); msg = 'Working...'; end
@@ -2110,7 +3952,28 @@ classdef LFApp < handle
                 'Interpreter', 'none', ...
                 'FontWeight', 'bold');
         end
+
         function clearAllState_(self)
+
+            % Calibration is no longer valid
+            self.HasCalibrationModel = false;
+
+            % Cached calibration image model
+            self.CalBlankLatent    = [];
+            self.CalBlankMean      = [];
+            self.CalTestlineLatent = [];
+            self.CalBrightMeanDefl = [];
+
+            self.CalPriorBins = [];
+            self.CalPriorRel  = [];
+
+            self.CalTestlineWidth  = NaN;
+            self.CalTestlineHeight = NaN;
+
+            % Test data depend on the calibration model,
+            % so they must also be cleared.
+            self.resetTestState_();
+                        
             % Pipeline results
             self.RawStrips     = {};
             self.x             = [];
@@ -2125,6 +3988,7 @@ classdef LFApp < handle
             % Cached per-preview state
             self.CurrentBB0    = [];
             self.CurrentIdxs   = [];
+            self.CurrentPreviewDataset = "fit";
 
             self.TestInt = [];
             self.HasExtractedIntensities = false;
@@ -2193,6 +4057,74 @@ classdef LFApp < handle
             if ~isempty(self.ExportButton) && isvalid(self.ExportButton)
                 self.ExportButton.Enable = 'off';
             end
+        end
+
+        function resetTestState_(self)
+
+            % ---------- Test input ----------
+            self.TestImageFiles = strings(0,1);
+            self.TestImageDir   = "";
+
+            % ---------- Test image-processing data ----------
+            self.TestRawStrips = {};
+            self.TestBBoxes    = [];
+            self.TestFileIDs   = {};
+
+            self.TestRotatedStrips    = {};
+            self.TestStripMasks       = {};
+            self.TestStdTestlineMasks = {};
+            self.TestScoreMaps        = {};
+
+            % ---------- Test results ----------
+            self.TestSampleInt     = [];
+            self.TestActualConc    = [];
+            self.TestPredictedConc = [];
+
+            self.HasTestData = false;
+            self.TestHasKnownConcentrations = false;
+
+            % ---------- Current preview cache ----------
+            self.TestCurrentBB0  = [];
+            self.TestCurrentIdxs = [];
+
+            % ---------- Remove test points from calibration plot ----------
+            % if ~isempty(self.TestPlotHandle) && isvalid(self.TestPlotHandle)
+            %     delete(self.TestPlotHandle);
+            % end
+
+            % self.TestPlotHandle = ...
+            %     matlab.graphics.chart.primitive.Line.empty;
+            if ~isempty(self.TestPlotHandle)
+                validHandles = self.TestPlotHandle( ...
+                    isvalid(self.TestPlotHandle));
+
+                if ~isempty(validHandles)
+                    delete(validHandles);
+                end
+
+            end
+
+            self.TestPlotHandle = ...
+                matlab.graphics.chart.primitive.Line.empty;
+
+            % ---------- Navigator mappings ----------
+            self.FileListDatasetType  = strings(0,1);
+            self.FileListDatasetIndex = [];
+
+            % ---------- Test-data field ----------
+            if ~isempty(self.TestDataField) && isvalid(self.TestDataField)
+                self.TestDataField.Value = '';
+            end
+
+            % ---------- Disable test controls ----------
+            if ~isempty(self.TestBrowseButton) && isvalid(self.TestBrowseButton)
+                self.TestBrowseButton.Enable = 'off';
+            end
+
+            if ~isempty(self.OverlayTestButton) && isvalid(self.OverlayTestButton)
+                self.OverlayTestButton.Enable = 'off';
+            end
+
         end
 
 

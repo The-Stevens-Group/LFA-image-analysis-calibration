@@ -1,5 +1,7 @@
+%function [stdTestlineMasks, windowScoresList, bestCols] = standardizeTestlineMask( ...
+    %testlineMasks, scoreMaps, outlierFlags, x)
 function [stdTestlineMasks, windowScoresList, bestCols] = standardizeTestlineMask( ...
-    testlineMasks, scoreMaps, outlierFlags, x)
+    testlineMasks, scoreMaps, outlierFlags, x, fixedWstd, fixedHstd)
 % STANDARDIZETESTLINEMASK — fixed width, detector-anchored, area-max placement
 % Inputs:
 %   testlineMasks  Nx1 cell logical  (detector masks; define the span)
@@ -14,44 +16,77 @@ function [stdTestlineMasks, windowScoresList, bestCols] = standardizeTestlineMas
 
     N = numel(testlineMasks);
 
+    % Optional fixed window geometry.
+    %
+    % Calibration calls normally leave these empty, so Wstd/Hstd are
+    % learned exactly as before.
+    %
+    % Test/inference calls supply the dimensions learned from calibration.
+
+    if nargin < 5
+        fixedWstd = [];
+    end
+
+    if nargin < 6
+        fixedHstd = [];
+    end
+
+    if xor(isempty(fixedWstd), isempty(fixedHstd))
+        error('standardizeTestlineMask:FixedGeometry', ...
+            'fixedWstd and fixedHstd must either both be supplied or both be empty.');
+    end
+
+    useFixedGeometry = ...
+        ~isempty(fixedWstd) && ~isempty(fixedHstd);
+
     % ---- Input length checks (prevents silent misalignment) ----
     assert(numel(scoreMaps)  == N, 'standardizeTestlineMask: scoreMaps must have N cells.');
     assert(numel(outlierFlags) == N, 'standardizeTestlineMask: outlierFlags must have length N.');
     assert(numel(x)          == N, 'standardizeTestlineMask: x must have length N.');
 
-    %% ----- Pool Wstd and Hstd from top 30% by x -----
-    validIdx = find(~isnan(x));
-    if isempty(validIdx)
-        highIdx = 1:N;
+    if useFixedGeometry
+
+        % TEST / INFERENCE MODE
+        %
+        % Reuse geometry learned from the calibration data.
+        Wstd = max(1, round(fixedWstd));
+        Hstd = max(1, round(fixedHstd));
+
     else
-        [~, order] = sort(x(validIdx), 'descend');
-        H = ceil(numel(validIdx)*0.30);
-        highIdx = validIdx(order(1:H));
-    end
-
-    widths  = zeros(numel(highIdx),1);
-    heights = zeros(numel(highIdx),1);
-    for k = 1:numel(highIdx)
-        M0 = testlineMasks{highIdx(k)};
-        widths(k) = sum(any(M0,1));                 % detector width (columns)
-
-        [rAll,~] = find(M0);
-        if isempty(rAll)
-            heights(k) = 1;
+        %% ----- Pool Wstd and Hstd from top 30% by x -----
+        validIdx = find(~isnan(x));
+        if isempty(validIdx)
+            highIdx = 1:N;
         else
-            Hi = size(M0,1);
-            r0 = ceil(0.10*Hi); r1 = floor(0.90*Hi);
-            inC = rAll>=r0 & rAll<=r1;
-            rs  = rAll(inC);
-            if isempty(rs)
-                heights(k) = max(rAll)-min(rAll)+1;
+            [~, order] = sort(x(validIdx), 'descend');
+            H = ceil(numel(validIdx)*0.30);
+            highIdx = validIdx(order(1:H));
+        end
+
+        widths  = zeros(numel(highIdx),1);
+        heights = zeros(numel(highIdx),1);
+        for k = 1:numel(highIdx)
+            M0 = testlineMasks{highIdx(k)};
+            widths(k) = sum(any(M0,1));                 % detector width (columns)
+
+            [rAll,~] = find(M0);
+            if isempty(rAll)
+                heights(k) = 1;
             else
-                heights(k) = max(rs)-min(rs)+1;
+                Hi = size(M0,1);
+                r0 = ceil(0.10*Hi); r1 = floor(0.90*Hi);
+                inC = rAll>=r0 & rAll<=r1;
+                rs  = rAll(inC);
+                if isempty(rs)
+                    heights(k) = max(rAll)-min(rAll)+1;
+                else
+                    heights(k) = max(rs)-min(rs)+1;
+                end
             end
         end
+        Wstd = max(1, round(median(widths)));
+        Hstd = max(1, round(median(heights)));
     end
-    Wstd = max(1, round(median(widths)));
-    Hstd = max(1, round(median(heights)));
 
     % must match the visualizer
     smoothWinFrac = 0.01;   % small optional smoothing (no baseline subtraction)
@@ -95,8 +130,14 @@ function [stdTestlineMasks, windowScoresList, bestCols] = standardizeTestlineMas
         else
             centerMask = round((min(detRows)+max(detRows))/2);
         end
-        rStart = max(1, min(centerMask - floor(Hstd/2), Hi - Hstd + 1));
-        rEnd   = rStart + Hstd - 1;
+
+        Huse = min(Hstd, Hi);
+        rStart = max(1, ...
+                min(centerMask - floor(Huse/2), ...
+                    Hi - Huse + 1));
+
+        %rStart = max(1, min(centerMask - floor(Huse/2), Hi - Huse + 1));
+        rEnd   = rStart + Huse - 1;
 
         % ---- Lane profile from the SAME rows we will quantify (raw) ----
         colProf = mean(S(rStart:rEnd, :), 1);      % no baseline subtraction

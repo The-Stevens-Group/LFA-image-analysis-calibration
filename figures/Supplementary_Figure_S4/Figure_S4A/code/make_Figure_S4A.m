@@ -22,7 +22,18 @@ switch panelKind
         suffix = 'deskewed_strip';
         [fig, ax] = imageCanvas();
         imshow(Img, 'Parent', ax); hold(ax, 'on');
-        props = regionprops(Mstrip, 'Area', 'Orientation', 'Centroid', 'MajorAxisLength');
+        % Draw the axis from the original mask after the deskew rotation.
+        p = S.imageProcessingParams;
+        axisMask = rgb2gray(S.rawStrips{i}) > p.maskThreshold;
+        axisMask = imfill(axisMask, 'holes');
+        axisMask = bwareaopen(axisMask, p.minArea);
+        axisMask = imerode(axisMask, strel('disk', p.erosionRadius));
+        axisMask = bwareafilt(axisMask, 1);
+        rawProps = regionprops(axisMask, 'Orientation');
+        if ~isempty(rawProps)
+            axisMask = imrotate(axisMask, -rawProps.Orientation, 'nearest', 'crop');
+        end
+        props = regionprops(axisMask, 'Area', 'Orientation', 'Centroid', 'MajorAxisLength');
         if ~isempty(props)
             [~, k] = max([props.Area]); props = props(k);
             theta = deg2rad(props.Orientation);
@@ -32,7 +43,9 @@ switch panelKind
                 [cy - (Laxis/2)*sin(theta), cy + (Laxis/2)*sin(theta)], ...
                 'g-', 'LineWidth', 1.0);
             plot(ax, cx, cy, 'wo', 'MarkerSize', 8, 'MarkerFaceColor', 'g');
-            text(ax, cx, cy - 18, sprintf('\\theta = %.0f^\\circ', round(props.Orientation)), ...
+            thetaRounded = round(props.Orientation);
+            if thetaRounded == 0, thetaRounded = 0; end % Avoid negative zero.
+            text(ax, cx, cy - 18, sprintf('\\theta = %.0f^\\circ', thetaRounded), ...
                 'Color', 'k', 'FontSize', 10, 'HorizontalAlignment', 'center', ...
                 'VerticalAlignment', 'middle', 'Clipping', 'off');
         end

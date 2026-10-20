@@ -86,7 +86,7 @@ cd(root);
 %% GP regression modelling
 alpha_error = 0.05;
 beta_error = 0.05;
-lod_bootstrap_reps = 0;
+lod_bootstrap_reps = 1000;
 lod_bootstrap_seed = 1;
 N = numel(stdTestlineMasks);
 testInt = nan(N,1);
@@ -110,7 +110,18 @@ rng(lod_bootstrap_seed, 'twister');
 kernel = @(xi,xj,theta) theta(2)^2 * exp(-0.5 * (xi - xj').^2 / theta(1)^2);
 cd(funcDir);
 
-[y_hat, CI_95, theta_main_hat, theta_aux_hat, var_total, diagnostics] = GP_heteroscedasticity(log10(x(fitMask)+1), testInt(fitMask), kernel, xx, alpha_error);
+xTrain = log10(x(fitMask) + 1);
+yTrain = testInt(fitMask);
+gpOptsMean = struct('seed', 104729);
+gpOptsVariance = struct('seed', 130363);
+gpModel = GP_heteroscedasticity_fit(xTrain, yTrain, [], gpOptsMean, gpOptsVariance);
+[y_hat, CI_95, var_epistemic, var_aleatoric, var_total] = ...
+    GP_heteroscedasticity_predict(gpModel, xx, alpha_error);
+theta_main_hat = gpModel.meanGP.theta_hat;
+theta_aux_hat = gpModel.varianceGP.theta_hat;
+diagnostics = struct('residuals', yTrain - ...
+    GP_heteroscedasticity_predict(gpModel, xTrain, alpha_error), ...
+    'var_main', var_epistemic, 'aux_eff', var_aleatoric);
 
 lower_bound = y_hat-CI_95;
 upper_bound = y_hat+CI_95;
@@ -139,8 +150,9 @@ max_cv = 0.30;
     'LoD_x',  LoD, ...
     'InputIsCI', false);         % var_total is a variance
         
-LoD_boot_ci = [NaN NaN];
-LoD_boot_reps_done = 0;
+[LoD_boot_ci, LoD_boot_reps_done] = bootstrap_lod( ...
+    xTrain, yTrain, xx, alpha_error, beta_error, ...
+    lod_bootstrap_reps, lod_bootstrap_seed);
 ldr_conc = qdr_conc;
 ldr_x = qdr_x;
 info_ldr = info_qdr;
@@ -156,6 +168,6 @@ save(fullfile(procDir,'processed_single_LFA_images.mat'), ...
     'scoreMaps','profiles',...
     'testlineMasks','stdTestlineMasks','priorBins','priorRel','peakColumns',...
     'bestCols','outlierFlags',...
-    'alpha_error','beta_error','max_cv','lod_bootstrap_reps','lod_bootstrap_seed','LoD_boot_ci','LoD_boot_reps_done','testInt','xx','kernel','y_hat','CI_95','theta_main_hat','theta_aux_hat', 'upper_bound','lower_bound','var_total','diagnostics',...
+    'alpha_error','beta_error','max_cv','lod_bootstrap_reps','lod_bootstrap_seed','LoD_boot_ci','LoD_boot_reps_done','testInt','xx','kernel','y_hat','CI_95','theta_main_hat','theta_aux_hat', 'upper_bound','lower_bound','var_total','diagnostics','gpModel','fitMask',...
     'LC','LoD',...
     'qdr_conc','qdr_x','idx_range','info_qdr','ldr_conc','ldr_x','info_ldr');

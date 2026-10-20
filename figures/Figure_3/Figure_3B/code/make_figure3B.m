@@ -1,9 +1,9 @@
 % Figure 3B — RAW scan with per-strip ROI overlay (no numbering), SVG only.
 % - Canvas size from user_input()
-% - Uses processLFA() on a temp folder with N1_0001.tif/.xlsx
+% - Uses Calibration_01.tif and its saved per-strip ROIs
 % - Maps bboxes back to RAW coords if processLFA rotated the image
 % - Adds a physical 1 cm scale bar (A4 assumption)
-% - Exports to figures/Figure 3/Figure3B/raw_figure/raw_figure3B.svg
+% - Exports to figures/Figure_3/Figure_3B/raw_figure/raw_figure3B.svg
 % Run from PROJECT ROOT.
 
 clear; close all; clc;
@@ -12,12 +12,12 @@ clear; close all; clc;
 root   = pwd;
 addpath(genpath(fullfile(root,'code','functions')));
 
-rawDir  = fullfile(root,'data','raw_data','40nm_AuNP');
+rawDir  = fullfile(root,'data','raw_data','40nm_AuNP','calibration');
 procDir = fullfile(root,'data','processed_data','40nm_AuNP');
 outdir  = fullfile(root,'figures','Figure_3','Figure_3B','raw_figure');
 if ~exist(outdir,'dir'), mkdir(outdir); end
 
-stem    = {'N1_0001.tif'};
+stem    = {'Calibration_01.tif'};
 imgPath = fullfile(rawDir, stem{1});
 
 %% RAW image (for display) + orientation info
@@ -25,12 +25,12 @@ Iraw = imread(imgPath);
 [H0, W0, ~] = size(Iraw);
 
 %% Load Processed Data
-load([procDir,'\processed_40nm_AuNP.mat']);
+load(fullfile(procDir,'processed_40nm_AuNP.mat'), 'bboxes', 'fileIDs');
 
 %% Map bboxes to RAW coordinates if processLFA rotated image (CW 90° when W0>H0)
 boxes_raw = bboxes(ismember(fileIDs, stem), :);   % start from saved bboxes
 
-isGrid       = exist(fullfile(rawDir, 'N1_0001.xlsx'), 'file') == 2;
+isGrid       = exist(fullfile(rawDir, 'Calibration_01.xlsx'), 'file') == 2;
 didRotateCW  = isGrid && (W0 > H0);               % matches processLFA logic
 
 if didRotateCW

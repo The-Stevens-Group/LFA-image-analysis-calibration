@@ -72,15 +72,26 @@ outlierFlags = false(size(x));
 alpha_error = 0.05;
 beta_error = 0.05;
 max_cv = 0.30;
-lod_bootstrap_reps = 100;
+lod_bootstrap_reps = 1000;
 lod_bootstrap_seed = 1;
 
 xx = linspace(log10(0+1), max(log10(x+1)), 1000)';
 kernel = @(xi,xj,theta) theta(2)^2 * exp(-0.5 * (xi - xj').^2 / theta(1)^2);
 
 rng(lod_bootstrap_seed, 'twister');
-[y_hat, CI_95, theta_main_hat, theta_aux_hat, var_total, diagnostics] = GP_heteroscedasticity( ...
-    log10(x(~outlierFlags)+1), testInt(~outlierFlags), kernel, xx, alpha_error);
+fitMask = ~outlierFlags(:) & isfinite(x(:)) & isfinite(testInt(:));
+xTrain = log10(x(fitMask) + 1);
+yTrain = testInt(fitMask);
+gpOptsMean = struct('seed', 104729);
+gpOptsVariance = struct('seed', 130363);
+gpModel = GP_heteroscedasticity_fit(xTrain, yTrain, [], gpOptsMean, gpOptsVariance);
+[y_hat, CI_95, var_epistemic, var_aleatoric, var_total] = ...
+    GP_heteroscedasticity_predict(gpModel, xx, alpha_error);
+theta_main_hat = gpModel.meanGP.theta_hat;
+theta_aux_hat = gpModel.varianceGP.theta_hat;
+diagnostics = struct('residuals', yTrain - ...
+    GP_heteroscedasticity_predict(gpModel, xTrain, alpha_error), ...
+    'var_main', var_epistemic, 'aux_eff', var_aleatoric);
 
 lower_bound = y_hat - CI_95;
 upper_bound = y_hat + CI_95;
@@ -95,7 +106,7 @@ upper_bound = y_hat + CI_95;
     'InputIsCI', false);
 
 [LoD_boot_ci, LoD_boot_reps_done] = bootstrap_lod( ...
-    x, testInt, outlierFlags, kernel, xx, alpha_error, beta_error, ...
+    xTrain, yTrain, xx, alpha_error, beta_error, ...
     lod_bootstrap_reps, lod_bootstrap_seed);
 
 ldr_conc = qdr_conc;
@@ -130,7 +141,7 @@ save(fullfile(procDir,'processed_80nm_10_AuNP_conc_int_table.mat'), ...
     'scoreMaps','profiles', ...
     'testlineMasks','stdTestlineMasks','priorBins','priorRel','peakColumns', ...
     'bestCols','outlierFlags', ...
-    'alpha_error','beta_error','max_cv','lod_bootstrap_reps','lod_bootstrap_seed','LoD_boot_ci','LoD_boot_reps_done','testInt','xx','kernel','y_hat','CI_95','theta_main_hat','theta_aux_hat','upper_bound','lower_bound','var_total','diagnostics', ...
+    'alpha_error','beta_error','max_cv','lod_bootstrap_reps','lod_bootstrap_seed','LoD_boot_ci','LoD_boot_reps_done','testInt','xx','kernel','y_hat','CI_95','theta_main_hat','theta_aux_hat','upper_bound','lower_bound','var_total','diagnostics','gpModel','fitMask', ...
     'LC','LoD', ...
     'qdr_conc','qdr_x','idx_range','info_qdr','ldr_conc','ldr_x','info_ldr');
 
@@ -147,39 +158,5 @@ function [LoD, LC] = estimate_lod_from_fit(xx, y_hat, var_total, alpha_error, be
         LoD = NaN;
     else
         LoD = xx(idx_LoD);
-    end
-end
-
-function [LoD_boot_ci, nDone] = bootstrap_lod(x, testInt, outlierFlags, kernel, xx, alpha_error, beta_error, nBoot, seed)
-    x_fit = log10(x(~outlierFlags)+1);
-    y_fit = testInt(~outlierFlags);
-    n = numel(y_fit);
-    lod_x = NaN(nBoot, 1);
-    nDone = 0;
-
-    if n < 3 || nBoot < 1
-        LoD_boot_ci = [NaN NaN];
-        return;
-    end
-
-    rng(seed + 1, 'twister');
-    for b = 1:nBoot
-        idx = randi(n, n, 1);
-        try
-            [yb_hat, ~, ~, ~, vb_total, ~] = GP_heteroscedasticity(x_fit(idx), y_fit(idx), kernel, xx, alpha_error);
-            [lod_b, ~] = estimate_lod_from_fit(xx, yb_hat, vb_total, alpha_error, beta_error);
-            if isfinite(lod_b)
-                nDone = nDone + 1;
-                lod_x(nDone) = lod_b;
-            end
-        catch
-        end
-    end
-
-    lod_x = lod_x(1:nDone);
-    if nDone < 2
-        LoD_boot_ci = [NaN NaN];
-    else
-        LoD_boot_ci = 10.^prctile(lod_x, [2.5 97.5]) - 1;
     end
 end

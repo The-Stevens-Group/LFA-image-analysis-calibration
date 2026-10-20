@@ -1,0 +1,17 @@
+Labels,Values
+LC,0.00442961807826531
+LoD [ng/mL],20.813280052442
+LoD bootstrap 95% CI low [ng/mL],15.4141010923141
+LoD bootstrap 95% CI high [ng/mL],23.5788809645679
+LoD bootstrap replicates,1000
+LoD bootstrap seed,1
+alpha error,0.05
+beta error,0.05
+QDR max CV,0.4
+QDR low [ng/mL],20.813280052442
+QDR high [ng/mL],77.8452445688155
+RMSEC_scaled,0.190082137749043
+Main GP length-scale (l_main),1.20545572739604
+Main GP signal variance (sigma_f_main),1.15783713324164
+Var GP length-scale (l_aux),2.73025141836346
+Var GP signal variance (sigma_f_aux),2.31886786677329

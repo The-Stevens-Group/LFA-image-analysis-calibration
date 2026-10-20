@@ -14,6 +14,8 @@ function model = GP_heteroscedasticity_fit(x, y_raw, kernel_main, opts_mean, opt
 %                   Pass [] to use the internal RBF kernel.
 %   opts_mean     : optional structure controlling the mean GP.
 %   opts_variance : optional structure controlling the variance GP.
+%                   Default ellMin uses median standardized predictor spacing
+%                   for univariate/ARD fits; an explicit ellMin overrides it.
 %
 % OUTPUT
 %   model : fitted model for use with GP_heteroscedasticity_predict.
@@ -275,7 +277,6 @@ function vgp = fit_variance_gp(x, y_raw, mean_gp, opts)
     if ~isfield(opts, 'epsR2'),          opts.epsR2 = 1e-12;         end
     if ~isfield(opts, 'gMin'),           opts.gMin = log(1e-12);     end
     if ~isfield(opts, 'gMax'),           opts.gMax = log(1e6);       end
-    if ~isfield(opts, 'ellMin'),         opts.ellMin = 0.05;         end
     if ~isfield(opts, 'ellMax'),         opts.ellMax = 50;           end
     if ~isfield(opts, 'sfMin'),          opts.sfMin = 1e-3;          end
     if ~isfield(opts, 'sfMax'),          opts.sfMax = 1e3;           end
@@ -287,6 +288,18 @@ function vgp = fit_variance_gp(x, y_raw, mean_gp, opts)
     vgp.x_std = std(x, 0, 1);
     vgp.x_std(vgp.x_std <= 0) = 1;
     x_scaled = (x - vgp.x_mean) ./ vgp.x_std;
+    if ~isfield(opts, 'ellMin')
+        opts.ellMin = 0.05;
+        if opts.ard || d == 1
+            opts.ellMin = 0.05 * ones(d, 1);
+            for j = 1:d
+                gaps = diff(unique(x_scaled(:,j)));
+                if ~isempty(gaps)
+                    opts.ellMin(j) = max(0.05, median(gaps));
+                end
+            end
+        end
+    end
     vgp.x_train = x_scaled;
     vgp.ard = logical(opts.ard);
 

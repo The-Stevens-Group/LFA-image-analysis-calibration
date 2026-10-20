@@ -1,6 +1,4 @@
-%function [stdTestlineMasks, windowScoresList, bestCols] = standardizeTestlineMask( ...
-    %testlineMasks, scoreMaps, outlierFlags, x)
-function [stdTestlineMasks, windowScoresList, bestCols] = standardizeTestlineMask( ...
+function [stdTestlineMasks, windowScoresList, bestCols, windowDimensions] = standardizeTestlineMask( ...
     testlineMasks, scoreMaps, outlierFlags, x, fixedWstd, fixedHstd)
 % STANDARDIZETESTLINEMASK — fixed width, detector-anchored, area-max placement
 % Inputs:
@@ -87,7 +85,7 @@ function [stdTestlineMasks, windowScoresList, bestCols] = standardizeTestlineMas
         Wstd = max(1, round(median(widths)));
         Hstd = max(1, round(median(heights)));
     end
-
+    windowDimensions = [Wstd, Hstd];
     % must match the visualizer
     smoothWinFrac = 0.01;   % small optional smoothing (no baseline subtraction)
     alphaOverlap  = 0.60;   % fallback: require ≥60% overlap with detector

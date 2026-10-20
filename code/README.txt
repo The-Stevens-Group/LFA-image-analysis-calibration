@@ -1,61 +1,60 @@
 README - Code Folder
 
-This folder contains MATLAB code for automated lateral flow assay image analysis, test-line quantification, uncertainty-aware calibration modelling, graphical user interface operation, and export of calibration results.
+MATLAB code for LFA image analysis, calibration, prediction and result export.
 
 Contents:
 ---------
 
-run_LFApp.m
-  Launcher script for opening LFApp and adding the code and functions folders to the MATLAB path.
+run_LFAnalytics.m
+  Launches the LFAnalytics graphical interface.
 
-LFApp.m
-  Graphical user interface for loading image folders or concentration-response tables, extracting test-line responses, fitting calibration models, estimating LoD and QDR, optionally estimating bootstrap LoD confidence intervals, and exporting results.
+LFAnalytics.m
+  Interactive image analysis, calibration, test-sample prediction and export.
 
 process_data_40nm_AuNP.m
-  Processes the 40 nm AuNP lateral flow assay dataset from scanner-acquired multi-strip images.
+  Processes the 40 nm calibration images and saves figure-ready results.
+
+process_empirical_lod_40nm_AuNP.m
+  Processes independent LoD-validation strips using the saved calibration.
+  Saves responses, the fraction below LC and data for Figure S7.
 
 process_data_80nm_AuNP.m
-  Processes the 80 nm AuNP lateral flow assay dataset from scanner-acquired multi-strip images.
+  Processes scanner-acquired 80 nm AuNP images.
 
 process_data_80nm_10_AuNP_conc_int_table.m
-  Processes the 80 nm AuNP concentration-response dataset from an imported concentration/intensity table.
+  Processes the 80 nm concentration-response table.
 
 process_data_single_LFA_images.m
-  Processes single-strip lateral flow assay images with one strip per image.
+  Processes single-strip LFA images.
 
 functions/
-  Custom MATLAB functions used by the image-analysis, calibration, QDR/LoD, bootstrap, and export workflows.
+  Reusable analysis and plotting functions. See functions/README.txt.
 
 Usage:
 ------
 
-To launch the graphical user interface, open MATLAB in this folder and run:
+Open MATLAB in the repository root and add the source folders:
 
-      run_LFApp
+      addpath(fullfile(pwd,'code'),fullfile(pwd,'code','functions'))
 
-To regenerate processed data for figure generation, run the relevant processing script:
+Run run_LFAnalytics to open the interface, or run the relevant processing script.
+For empirical LoD validation, run process_data_40nm_AuNP first, followed by
+process_empirical_lod_40nm_AuNP. Figure scripts load the saved processed results.
 
-      process_data_40nm_AuNP
-      process_data_80nm_AuNP
-      process_data_80nm_10_AuNP_conc_int_table
-      process_data_single_LFA_images
+Inputs and outputs:
+-------------------
 
-The processing scripts save generated .mat files under ../data/processed_data/. If the required output folders do not exist, the scripts create them automatically.
+- Raw data: data/raw_data/. The 40 nm data are separated into calibration,
+  LoD_validation and inference folders.
+- Processed results: data/processed_data/. These are generated locally.
+- Manual 40 nm exclusions are specified by image filename and within-image
+  strip number. Saved fitMask identifies observations included in calibration.
+- In LFAnalytics, load test images after calibration. Known concentrations use their
+  supplied labels; unknown concentrations are predicted using the saved model.
+- Export saves figures and CSV files, including test results when loaded.
 
-Notes:
-------
+Requirements:
+-------------
 
-- Scripts assume that the repository folder structure is preserved.
-- Raw input data are stored in ../data/raw_data/.
-- Processed .mat files are generated outputs and are not tracked on GitHub.
-- GUI exports are saved to the user-selected export folder.
-- LoD bootstrap confidence intervals are optional in LFApp and are controlled by the LoD bootstrap replicate setting. The default is 0 replicates, meaning bootstrapping is off until enabled.
-
-System Requirements:
---------------------
-
-The code was developed and tested in MATLAB R2022a. Required MATLAB toolboxes:
-
-- Image Processing Toolbox
-- Statistics and Machine Learning Toolbox
-- Optimization Toolbox
+MATLAB R2022a with Image Processing Toolbox, Statistics and Machine Learning
+Toolbox, and Optimization Toolbox.

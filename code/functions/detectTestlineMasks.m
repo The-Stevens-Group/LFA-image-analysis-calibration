@@ -1,9 +1,12 @@
-%function [scoreMaps, testlineMasks, peakColumns, profiles, baselines, diffs, priorBins, priorRel, outlierFlags] = detectTestlineMasks( ...
-function [scoreMaps, testlineMasks, peakColumns, profiles, baselines, diffs, priorBins, priorRel, outlierFlags, signedTestlineLatent] = detectTestlineMasks( ...
+function [scoreMaps, testlineMasks, peakColumns, profiles, baselines, diffs, priorBins, priorRel, outlierFlags, signedTestlineLatent, detectorReference] = detectTestlineMasks( ...
     rotatedStrips, stripMasks, x, ...
     blankLatent, blankMean, ...
     testlineLatent, brightMeanDefl, ...
-    postBlurSigma, maskThreshold, minArea)
+    postBlurSigma, maskThreshold, minArea, fixedReference)
+
+if nargin < 11
+    fixedReference = [];
+end
 
 N = numel(rotatedStrips);
 
@@ -115,6 +118,14 @@ else
     expectedSign = +1;
 end
 
+% For independent validation, reuse the calibration detector's sign and
+% position prior instead of learning them from the new concentrations.
+if ~isempty(fixedReference)
+    priorBins = fixedReference.priorBins;
+    priorRel = fixedReference.priorRel;
+    expectedSign = fixedReference.expectedSign;
+end
+
 % flip latent so true lines are positive bumps
 testlineLatent = expectedSign * testlineLatent;
 % Return the signed latent so it can be reused for inference
@@ -166,8 +177,14 @@ else
     end
 end
 
+if ~isempty(fixedReference)
+    sigmaBase = fixedReference.sigmaBase;
+end
+
 m        = 3;
 outlierThr = m * max(sigmaBase, eps);
+detectorReference = struct('priorBins', priorBins, 'priorRel', priorRel, ...
+    'expectedSign', expectedSign, 'sigmaBase', sigmaBase);
 
 %% STEP 3: detect masks & outlier flags
 valleyFrac  = 0.80;

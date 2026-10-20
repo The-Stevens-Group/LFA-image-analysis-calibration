@@ -1,7 +1,7 @@
 function export_data(x, testInt, outlierFlags, xx, y_hat, lower_bound, upper_bound, ...
     export_path, figure_name, units_figure, w, h, export_format, resolution, ...
     LC, LoD, theta_main_hat, theta_aux_hat, kernel, alpha_error, beta_error, max_cv, conc_unit, ...
-    qdr_x, qdr_conc, overlay_QDR, LoD_boot_ci, LoD_boot_reps, LoD_boot_seed)
+    qdr_x, qdr_conc, overlay_QDR, LoD_boot_ci, LoD_boot_reps, LoD_boot_seed, testData)
 
 % EXPORT_DATA
 % Saves calibration data & model estimates to CSV, computes RMSEC_scaled
@@ -23,11 +23,16 @@ function export_data(x, testInt, outlierFlags, xx, y_hat, lower_bound, upper_bou
 %   model_metadata.csv
 %   <figure_name>.<export_format>
 %   <figure_name>_overlay_outliers.<export_format> (if any outliers)
+%   <figure_name>_test_data.csv (when independent test strips are supplied)
+% Optional final input: testData, a table from make_test_data_table. Test
+% strips are drawn in both figures; excluded test strips appear only in the
+% outlier-overlay figure. They never enter calibration fitting or RMSEC.
 
 conc_unit = char(conc_unit);
 if nargin < 27 || isempty(LoD_boot_ci), LoD_boot_ci = [NaN NaN]; end
 if nargin < 28 || isempty(LoD_boot_reps), LoD_boot_reps = 0; end
 if nargin < 29 || isempty(LoD_boot_seed), LoD_boot_seed = NaN; end
+if nargin < 30, testData = table(); end
 
 % ---------- 0) Prep ----------
 if ~exist(export_path, 'dir')
@@ -39,7 +44,7 @@ fprintf('[%s] Starting to export %s ...\n', ...
         string(datetime('now','Format','yyyy-MM-dd HH:mm:ss')), ...
         figure_name);
 
-mask   = ~outlierFlags(:);
+mask   = ~outlierFlags(:) & isfinite(x(:)) & x(:) >= 0 & isfinite(testInt(:));
 x_tr   = log10(x(mask)+1);
 y_tr   = testInt(mask);
 
@@ -48,10 +53,15 @@ Data = [x(:), log10(x(:)+1), testInt(:), outlierFlags(:)];
 Data_lab = {['conc [', conc_unit, ']'], 'log10_conc_plus1', 'testline_int', 'outlier_flag'};
 T_Data = array2table(Data, 'VariableNames', Data_lab);
 writetable(T_Data, fullfile(export_path, [figure_name '_calibration_data.csv']));
+if ~isempty(testData)
+    writetable(testData, fullfile(export_path, [figure_name '_test_data.csv']));
+end
+hasTestOutliers = ~isempty(testData) && any(testData.outlier_flag);
+hasOutliers = any(outlierFlags(:)) || hasTestOutliers;
 
 % ---------- 2) Export model estimates on grid ----------
-Model = [xx(:), y_hat(:), lower_bound(:), upper_bound(:)];
-Model_lab = {['conc [',conc_unit,']'], 'testline_int_hat', 'lower_CI', 'upper_CI'};
+Model = [10.^xx(:)-1, xx(:), y_hat(:), lower_bound(:), upper_bound(:)];
+Model_lab = {['conc [',conc_unit,']'], 'log10_conc_plus1', 'testline_int_hat', 'lower_CI', 'upper_CI'};
 T_Model = array2table(Model, 'VariableNames', Model_lab);
 writetable(T_Model, fullfile(export_path, [figure_name '_model_estimates.csv']));
 
@@ -94,10 +104,12 @@ writetable(T_Meta, fullfile(export_path, [figure_name '_model_metadata.csv']));
 % ---------- 5) Figures ----------
 % base figure (no outlier overlay)
 hf_print = figure('Visible','off');
+figureCleanup = onCleanup(@() closeIfValid(hf_print)); %#ok<NASGU>
 ha_print = axes('Parent', hf_print); hold(ha_print, 'on'); grid(ha_print, 'on'); box(ha_print, 'on');
 
 % outlier-overlay figure
 hf_out_print = figure('Visible','off');
+outFigureCleanup = onCleanup(@() closeIfValid(hf_out_print)); %#ok<NASGU>
 ha_out_print = axes('Parent', hf_out_print); hold(ha_out_print, 'on'); grid(ha_out_print, 'on'); box(ha_out_print, 'on');
 
 % --- Colorblind-safe palette & styles ---
@@ -133,6 +145,10 @@ if any(~mask)
         'MarkerFaceColor', col.out, 'MarkerEdgeColor','k', ...
         'MarkerSize', MS, 'LineWidth', 0.5, 'DisplayName','Outlier');
 end
+
+% The same marker sizes, colors and labels are used by LFAnalytics.
+plot_test_data(ha_print, testData, false);
+plot_test_data(ha_out_print, testData, true);
 
 % ----- Model fit -----
 plot(ha_print, xx, y_hat, '-', 'Color', gpColor, 'LineWidth', LW, 'DisplayName','GP mean');
@@ -201,35 +217,40 @@ if ~isempty(LoD) && isfinite(LoD)
 end
 
 % ---------- LoD estimate label ----------
-if ~isempty(LoD) && isfinite(LoD)
-    lodLabel = sprintf('LoD = %.3g %s', power(10, LoD)-1, conc_unit);
-    text(ha_print, 0.03, 0.94, lodLabel, ...
-        'Units', 'normalized', ...
-        'HorizontalAlignment', 'left', ...
-        'VerticalAlignment', 'top', ...
-        'BackgroundColor', 'w', ...
-        'Margin', 4, ...
-        'EdgeColor', [0.85 0.85 0.85], ...
-        'Interpreter', 'none', ...
-        'FontWeight', 'bold');
-    text(ha_out_print, 0.03, 0.94, lodLabel, ...
-        'Units', 'normalized', ...
-        'HorizontalAlignment', 'left', ...
-        'VerticalAlignment', 'top', ...
-        'BackgroundColor', 'w', ...
-        'Margin', 4, ...
-        'EdgeColor', [0.85 0.85 0.85], ...
-        'Interpreter', 'none', ...
-        'FontWeight', 'bold');
-end
+% if ~isempty(LoD) && isfinite(LoD)
+%     lodLabel = sprintf('LoD = %.3g %s', power(10, LoD)-1, conc_unit);
+%     text(ha_print, 0.03, 0.94, lodLabel, ...
+%         'Units', 'normalized', ...
+%         'HorizontalAlignment', 'left', ...
+%         'VerticalAlignment', 'top', ...
+%         'BackgroundColor', 'w', ...
+%         'Margin', 4, ...
+%         'EdgeColor', [0.85 0.85 0.85], ...
+%         'Interpreter', 'none', ...
+%         'FontWeight', 'bold');
+%     text(ha_out_print, 0.03, 0.94, lodLabel, ...
+%         'Units', 'normalized', ...
+%         'HorizontalAlignment', 'left', ...
+%         'VerticalAlignment', 'top', ...
+%         'BackgroundColor', 'w', ...
+%         'Margin', 4, ...
+%         'EdgeColor', [0.85 0.85 0.85], ...
+%         'Interpreter', 'none', ...
+%         'FontWeight', 'bold');
+% end
 
 % ---------- Labels, ticks, legend ----------
 xlabel(ha_print,['Concentration [', conc_unit, ']']);
-setNiceLogTicks(ha_print, x(~outlierFlags));
+tickConcentrations = x(mask);
+if ~isempty(testData)
+    tickConcentrations = [tickConcentrations(:); testData.plotted_concentration( ...
+        isfinite(testData.plotted_concentration) & testData.plotted_concentration >= 0)];
+end
+setNiceLogTicks(ha_print, tickConcentrations);
 ylabel(ha_print, 'Test line intensity [a.u.]');
 
 xlabel(ha_out_print,['Concentration [', conc_unit, ']']);
-setNiceLogTicks(ha_out_print, x(~outlierFlags));
+setNiceLogTicks(ha_out_print, tickConcentrations);
 ylabel(ha_out_print, 'Test line intensity [a.u.]');
 
 legend(ha_print,   'Location','best','Box','on');
@@ -243,7 +264,7 @@ print(hf_print, fullfile(export_path, [figure_name '.' export_format]), ...
     ['-d' export_format], ['-r' num2str(resolution)]);
 close(hf_print);
 
-if any(~mask)
+if hasOutliers
     print(hf_out_print, fullfile(export_path, [figure_name '_overlay_outliers.' export_format]), ...
         ['-d' export_format], ['-r' num2str(resolution)]);
 end
@@ -251,6 +272,10 @@ close(hf_out_print);
 
 end
 
+
+function closeIfValid(fig)
+    if isgraphics(fig), close(fig); end
+end
 
 % ===== Local helper: in-sample GP predictions with fixed hyperparameters =====
 function y_fit = gp_in_sample_fit(x_raw, y_raw, kernel, theta_main_hat)

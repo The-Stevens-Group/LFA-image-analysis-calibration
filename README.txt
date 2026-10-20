@@ -4,14 +4,14 @@ This repository contains MATLAB code, raw/example data, figure-generation script
 "Data Analytical Tools for Robust Lateral Flow Assay Development: Automated Image Analysis and Uncertainty-Aware Calibration"
 
 The repository serves two purposes:
-1. To provide the LFApp graphical user interface for automated LFA image analysis and uncertainty-aware calibration.
+1. To provide the LFAnalytics graphical user interface for automated LFA image analysis and uncertainty-aware calibration.
 2. To provide the code and file structure needed to reproduce the analyses and figures reported in the manuscript.
 
 Contents:
 ---------
 
 code/
-  MATLAB source code, LFApp GUI, processing scripts, and helper functions.
+  MATLAB source code, LFAnalytics GUI, processing scripts, and helper functions.
 
 data/
   Raw input data and metadata required by the processing scripts.
@@ -24,20 +24,31 @@ tables/
   Supplementary table files.
 
 export/
-  Example outputs exported by LFApp.
+  Example outputs exported by LFAnalytics.
 
 Usage:
 ------
 
-To launch LFApp, open MATLAB in the code/ folder and run:
+Open MATLAB in the repository root and add the source folders to the path:
 
-      run_LFApp
+      addpath(fullfile(pwd,'code'),fullfile(pwd,'code','functions'))
+
+To launch LFAnalytics, run:
+
+      run_LFAnalytics
 
 To reproduce manuscript figures from the GitHub repository:
 
-1. Run the relevant processing scripts in code/ to generate processed .mat files.
+1. Keep MATLAB's current folder at the repository root. Run the relevant processing scripts in code/ to generate processed .mat files.
 2. The processing scripts create the required data/processed_data/ subfolders automatically.
 3. Run the figure-specific scripts located in the corresponding figures/ subfolders.
+
+For the 40 nm dataset, calibration images and maps belong in
+data/raw_data/40nm_AuNP/calibration. Independent LoD-validation data belong in
+the sibling LoD_validation folder; unlabeled test images can be kept in inference.
+Run process_data_40nm_AuNP before process_empirical_lod_40nm_AuNP. Figure S7
+plots the empirical response distribution; Figure S8 contains the additional
+80 nm and single-strip calibration examples.
 
 Processed data:
 ---------------
@@ -47,7 +58,12 @@ The data/processed_data/ folder is generated output and is not tracked on GitHub
 Software and data availability:
 -------------------------------
 
-The LFApp software can be used directly from this repository. A software-only archive of LFApp is provided separately on Zenodo. Large generated data files and full reproducibility data may be archived separately on Zenodo.
+The LFAnalytics software can be used directly from this repository. An earlier software-only release is archived separately on Zenodo. Large generated data files and full reproducibility data may be archived separately on Zenodo.
+
+The bundled heteroscedastic GP functions match GP_heteroscedasticity v4.0.1
+(https://doi.org/10.5281/zenodo.23510560). This version constrains the variance
+GP length scale using the spacing between distinct standardized predictor
+levels, unless an explicit lower bound is supplied.
 
 System Requirements:
 --------------------

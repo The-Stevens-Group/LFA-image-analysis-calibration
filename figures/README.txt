@@ -25,11 +25,29 @@ Some figure scripts depend on processed .mat files stored under ../data/processe
 Before regenerating figures, first run the relevant processing scripts in ../code/:
 
       process_data_40nm_AuNP
+      process_empirical_lod_40nm_AuNP
       process_data_80nm_AuNP
       process_data_80nm_10_AuNP_conc_int_table
       process_data_single_LFA_images
 
 After the required processed data have been generated, run the figure-specific MATLAB scripts located in the corresponding figure subfolders.
+
+Run processing and figure scripts with MATLAB's current folder at the repository
+root and code/ and code/functions/ on the MATLAB path. For Figure S7, run the
+40 nm calibration processor first, then the empirical LoD-validation processor.
+
+Figure/data mapping:
+--------------------
+
+- Figure 3 and supplementary Figures S4-S6 use the processed 40 nm calibration.
+- Figure 4 uses its included observations (fitMask), fitted GP, LoD and QDR.
+- Figure S7 loads the empirical response densities and fixed LC from
+  data/processed_data/40nm_AuNP/LoD_validation/empirical_lod_40nm_AuNP.mat.
+- Figure S8A, S8B and S8C use the 80 nm scanner, 80 nm table and single-strip
+  processed bundles, respectively.
+
+Figure scripts load processed results without refitting the calibration.
+See each figure folder's README for its inputs and outputs.
 
 Notes:
 ------

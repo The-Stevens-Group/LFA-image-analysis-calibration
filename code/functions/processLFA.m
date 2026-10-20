@@ -1,4 +1,4 @@
-function [strips, x, bboxes, fileIDs] = processLFA(dataDir)
+function [strips, x, bboxes, fileIDs] = processLFA(dataDir, folderConcentration, selectedFiles, allowMissingConcentrations)
 % processLFA  Extracts cropped LFA strips and their concentrations.
 %
 %   [strips, x] = processLFA(dataDir) scans the folder specified by
@@ -26,6 +26,25 @@ function [strips, x, bboxes, fileIDs] = processLFA(dataDir)
 %   x        – M×1 double vector of corresponding concentration values
 %   bboxes   – M×4 array of bounding boxes [x y w h]
 %   fileIDs  – M×1 cell array of filenames for each strip
+%   folderConcentration : optional scalar concentration for every strip in
+%                         every image in this folder (multi-strip scans).
+%   allowMissingConcentrations : optional logical, default false. Test images
+%                         without a concentration map receive NaN values.
+
+    if nargin < 2
+        folderConcentration = [];
+    end
+    if nargin < 3
+        selectedFiles = [];
+    end
+    if nargin < 4
+        allowMissingConcentrations = false;
+    end
+    validateattributes(allowMissingConcentrations, {'logical'}, {'scalar'});
+    if ~isempty(folderConcentration)
+        validateattributes(folderConcentration, {'numeric'}, ...
+            {'scalar', 'real', 'finite', 'nonnegative'});
+    end
 
     %% 1) Set detection parameters
     singleMapFiles    = {'LFA Concentrations.xlsx', ...
@@ -52,8 +71,17 @@ function [strips, x, bboxes, fileIDs] = processLFA(dataDir)
     isImg = endsWith(names, '.jpg',  'IgnoreCase', true) | ...
             endsWith(names, '.jpeg', 'IgnoreCase', true) | ...
             endsWith(names, '.tif',  'IgnoreCase', true) | ...
-            endsWith(names, '.tiff', 'IgnoreCase', true);
+            endsWith(names, '.tiff', 'IgnoreCase', true) | ...
+            endsWith(names, '.png', 'IgnoreCase', true) | ...
+            endsWith(names, '.bmp', 'IgnoreCase', true);
     files = D(isImg);
+    if ~isempty(selectedFiles)
+        selectedFiles = string(selectedFiles);
+        files = files(ismember(string({files.name}), selectedFiles));
+        if numel(files) ~= numel(selectedFiles)
+            error('One or more selected image files are missing from %s.', dataDir);
+        end
+    end
     N     = numel(files);
 
     %% 3) Load single-strip concentration lookup if present
@@ -97,7 +125,7 @@ function [strips, x, bboxes, fileIDs] = processLFA(dataDir)
                 break
             end
         end
-        isGrid = ~isempty(gridFile);
+        isGrid = ~isempty(gridFile) || ~isempty(folderConcentration);
 
         % Rotate image if necessary so strips lie horizontally (clockwise 90°)
         if isGrid
@@ -145,23 +173,35 @@ function [strips, x, bboxes, fileIDs] = processLFA(dataDir)
         end
 
         %% Determine concentration(s) for the selected strip(s)
-        if isGrid
+        if ~isempty(folderConcentration)
+            localX = repmat(folderConcentration, numel(selProps), 1);
+        elseif isGrid
             concTable = readmatrix(gridFile);
             localX    = assignConcentrationGrid(selProps, concTable);
         else
             if isempty(Tsingle)
-                error('No single-strip map found for "%s".', fname);
+                if allowMissingConcentrations
+                    localX = nan(numel(selProps), 1);
+                else
+                    error('No single-strip map found for "%s".', fname);
+                end
+            else
+                idx = find(Tsingle.ID == string(base), 1);
+                if isempty(idx)
+                    if allowMissingConcentrations
+                        localX = nan(numel(selProps), 1);
+                    else
+                        error('No matching ID "%s" in %s.', base, singleMapFile);
+                    end
+                else
+                    localX = repmat(Tsingle{idx, 2}, numel(selProps), 1);
+                end
             end
-            idx = find(Tsingle.ID == string(base), 1);
-            if isempty(idx)
-                error('No matching ID "%s" in %s.', base, singleMapFile);
-            end
-            % Assign the same concentration to all detected components
-            localX = repmat(Tsingle{idx, 2}, numel(selProps), 1);
         end
 
-        % If single-strip mode but multiple candidates were found, keep only the largest
-        if ~isGrid && numel(selProps) > 1
+        % Calibration single-strip images keep the largest candidate. Test
+        % mode retains all detected strips, including unlabeled multi-strip images.
+        if ~isGrid && ~allowMissingConcentrations && numel(selProps) > 1
             [~, midx] = max([selProps.Area]);
             selProps = selProps(midx);
             localX   = localX(midx);
